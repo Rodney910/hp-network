@@ -1,0 +1,16 @@
+# Frontend
+frontend/node_modules
+frontend/dist
+
+# Backend
+backend/**/bin
+backend/**/obj
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Visual Studio
+.vs/
+backend/**/.vs/
+

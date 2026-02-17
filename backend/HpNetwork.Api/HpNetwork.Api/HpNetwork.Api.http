@@ -1,0 +1,6 @@
+@HpNetwork.Api_HostAddress = http://localhost:5241
+
+GET {{HpNetwork.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
