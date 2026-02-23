@@ -1,3 +1,81 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+body {
+  font-family: 'Poppins', sans-serif; /* mantenemos tu fuente */
+  background-color: #f1ebfc;
+  color: #1e293b;
+  margin: 0;
+  min-height: 100vh;
+  overflow-x: hidden; /* evita desbordes horizontales */
+}
+
+/* dark body {
+ background-color: #050510;
+  color: #ffffff;
+} */
+
+#root {
+  min-height: 100vh;
+  position: relative;
+}
+
+@keyframes heroPan {
+  0% { transform: scale(1.05) translateY(0); }
+  50% { transform: scale(1.05) translateY(-10px); }
+  100% { transform: scale(1.05) translateY(0); }
+}
+
+.animate-hero-pan {
+  animation: heroPan 10s ease-in-out infinite;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(79, 70, 229, 0.70); /* indigo con alpha, más “glass” */
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(79, 70, 229, 0.8);
+}
+
+.aurora-wrapper {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  z-index: -1; /* detrás de todo */
+}
+
+.aurora-bg {
+  position: absolute;
+  top: -25%;
+  left: -25%;
+  width: 150%;
+  height: 150%;
+
+  background:
+    radial-gradient(circle at 15% 50%, rgba(200, 30, 150, 0.6), transparent 30%),
+    radial-gradient(circle at 85% 30%, rgba(30, 60, 200, 0.7), transparent 30%),
+    radial-gradient(circle at 50% 80%, rgba(138, 43, 226, 0.6), transparent 30%);
+
+  filter: blur(40px);
+
+  animation: aurora-move 20s ease-in-out infinite alternate;
+
+  will-change: transform;
+  transform: translateZ(0);
+}
+
+@keyframes aurora-move {
+  from { transform: scale(1); }
+  to   { transform: scale(1.1) translate(-3%, 3%); }
+}

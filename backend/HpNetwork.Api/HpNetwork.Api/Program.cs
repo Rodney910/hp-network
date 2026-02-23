@@ -5,6 +5,8 @@ builder.Services.AddControllers();
 builder.Services.AddOpenApi();
 builder.Services.AddMemoryCache();
 builder.Services.AddHttpClient();
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
 
 builder.Services.AddCors(options =>
 {
@@ -16,16 +18,15 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-// OpenAPI
+// Swagger
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    app.UseSwagger();
+    app.UseSwaggerUI();
 }
 
 app.UseHttpsRedirection();
-
 app.UseCors("DevCors");
-
-app.MapControllers();   // <-- ESTO ES CLAVE
-
+app.UseAuthorization();
+app.MapControllers();
 app.Run();

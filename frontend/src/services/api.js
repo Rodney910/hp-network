@@ -1,6 +1,11 @@
-export const API_BASE = "https://localhost:7289/api"; // reemplaza puerto real
+const BASE_URL = "https://localhost:7289/api";
 
-export async function healthCheck() {
-  const res = await fetch(`${API_BASE}/health`);
-  return res.json();
+export async function getHome() {
+  const response = await fetch(`${BASE_URL}/home`);
+
+  if (!response.ok) {
+    throw new Error("Failed to fetch home data");
+  }
+
+  return await response.json();
 }

@@ -1,17 +1,31 @@
-import { useEffect } from "react";
-import { healthCheck } from "./services/api";
+import { BrowserRouter, Routes, Route } from "react-router-dom";
+import Layout from "./layout/Layout";
+import Home from "./pages/Home";
+import News from "./pages/News";
+import Events from "./pages/Events";
+import Releases from "./pages/Releases";
 
 function App() {
-  useEffect(() => {
-    healthCheck().then(console.log);
-  }, []);
-
   return (
-    <div className="min-h-screen flex items-center justify-center">
-      <h1 className="text-3xl font-bold">
-        HP Network Initialized
-      </h1>
-    </div>
+    <>
+      {/* Aurora global */}
+      <div className="aurora-wrapper">
+        <div className="aurora-bg" />
+      </div>
+
+      <BrowserRouter>
+        <div className="relative z-10">
+          <Layout>
+            <Routes>
+              <Route path="/" element={<Home />} />
+              <Route path="/news" element={<News />} />
+              <Route path="/events" element={<Events />} />
+              <Route path="/releases" element={<Releases />} />
+            </Routes>
+          </Layout>
+        </div>
+      </BrowserRouter>
+    </>
   );
 }
 
