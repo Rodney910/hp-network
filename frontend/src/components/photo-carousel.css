@@ -1,0 +1,28 @@
+.photo-carousel-track {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: auto hidden;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  user-select: none;
+}
+
+.photo-carousel-track:has(.photo-carousel-slide:nth-child(2)) {
+  cursor: grab;
+}
+
+.photo-carousel-track[data-dragging] {
+  cursor: grabbing;
+}
+
+.photo-carousel-track:is([data-dragging], [data-settling]) {
+  scroll-snap-type: none;
+}
+
+.photo-carousel-slide {
+  flex: 0 0 100%;
+  min-width: 0;
+  scroll-snap-align: start;
+}

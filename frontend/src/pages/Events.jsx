@@ -1,5 +1,7 @@
+import ScheduleBoard from "../components/ScheduleBoard";
+
 function Events() {
-  return <div>Events</div>;
+  return <ScheduleBoard eventOnly />;
 }
 
 export default Events;

@@ -1,127 +1,112 @@
-import { Link, useLocation } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CalendarDays, Disc3, Globe2, Newspaper, Ticket, Users } from "lucide-react";
+import { Link, matchPath, NavLink, useLocation } from "react-router-dom";
+import { groups } from "../config/groups.config";
+import "./layout.css";
 
-function Layout({ children }) {
-  const location = useLocation();
-  const [scrolled, setScrolled] = useState(false);
-
-  useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 10);
-    };
-
-    window.addEventListener("scroll", handleScroll);
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
-
-  // Función mejorada para los enlaces (text-sm, focus states y grupo para animaciones)
-  const navLink = (path) => {
-    const isActive = location.pathname === path;
-    return `
-      group relative text-sm font-orbitron tracking-widest font-bold
-      transition-colors duration-300
-      focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-md px-2 py-1
-      ${isActive ? "text-indigo-500" : "text-slate-500 hover:text-indigo-500"}
-    `;
-  };
-
-  return (
-    <>
-      {/* Navbar */}
-      <nav
-        className={`
-          fixed top-0 w-full z-50
-          transition-all duration-300
-          ${scrolled
-            ? "backdrop-blur-xl bg-white/5 border-b border-white/60 shadow-[0_8px_30px_rgba(0,0,0,0.05)]" /* Borde más sutil */
-            : "bg-transparent"}
-        `}
-      >
-        <div className="max-w-7xl mx-auto">
-          <div className="flex justify-between items-center h-20 px-6 md:px-10">
-
-            {/* Logo Mejorado: Ahora es un Link real */}
-            <Link to="/" className="flex items-center space-x-3 group outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-lg p-1">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                className="w-12 h-12 text-indigo-500 transition-transform duration-300 group-hover:scale-110 group-hover:drop-shadow-[0_0_12px_rgba(99,102,241,0.8)]"
-              >
-                {/* Corrección: fillRule y clipRule */}
-                <path fillRule="evenodd" d="M1.5 7.125c0-1.036.84-1.875 1.875-1.875h6c1.036 0 1.875.84 1.875 1.875v3.75c0 1.036-.84 1.875-1.875 1.875h-6A1.875 1.875 0 0 1 1.5 10.875v-3.75Zm12 1.5c0-1.036.84-1.875 1.875-1.875h5.25c1.035 0 1.875.84 1.875 1.875v8.25c0 1.035-.84 1.875-1.875 1.875h-5.25a1.875 1.875 0 0 1-1.875-1.875v-8.25ZM3 16.125c0-1.036.84-1.875 1.875-1.875h5.25c1.036 0 1.875.84 1.875 1.875v2.25c0 1.035-.84 1.875-1.875 1.875h-5.25A1.875 1.875 0 0 1 3 18.375v-2.25Z" clipRule="evenodd" />
-              </svg>
-
-              <div className="flex flex-col leading-none">
-                <span className="text-xl font-orbitron font-black tracking-tight text-slate-800 group-hover:text-indigo-500 transition-colors">
-                  H!P <span className="font-light">NETWORK</span>
-                </span>
-                <span className="text-[10px] font-orbitron tracking-[0.2em] text-slate-600">
-                  FANPAGE DASHBOARD
-                </span>
-              </div>
-            </Link>
-
-            {/* Links Desktop con indicador visual */}
-            <div className="hidden md:flex items-center space-x-8">
-              {["/", "/news", "/events", "/releases"].map((path) => {
-                const labels = {
-                  "/": "HOME",
-                  "/news": "NEWS",
-                  "/events": "EVENTS",
-                  "/releases": "RELEASES"
-                };
-                const isActive = location.pathname === path;
-
-                return (
-                  <Link key={path} to={path} className={navLink(path)}>
-                    {labels[path]}
-                    {/* Línea indicadora de ruta activa y hover */}
-                    <span className={`
-                      absolute -bottom-1 left-1/2 w-1/2 h-[2px] bg-indigo-500 -translate-x-1/2 transition-all duration-300
-                      ${isActive ? "opacity-100 shadow-[0_0_8px_rgba(99,102,241,0.8)]" : "opacity-0 group-hover:opacity-50"}
-                    `} />
-                  </Link>
-                );
-              })}
-            </div>
-
-          </div>
-        </div>
-      </nav>
-
-      {/* Spacer ajustado (para que no sume doble espacio con el pt-12 del main) */}
-      <div className="h-24 md:h-28" />
-
-      {/* Main container */}
-      <main className="relative z-10 pb-16 px-6 md:px-8 max-w-[1280px] mx-auto">
-        {children}
-      </main>
-
-      {/* Footer Estático (Convertido a JSX) */}
-      <footer className="relative z-10 border-t border-white/60 bg-white/5 backdrop-blur-xl mt-12 py-12 text-slate-500 transition-colors" id="footer">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col md:flex-row justify-between items-center">
-
-            <div className="mb-4 md:mb-0 text-center md:text-left">
-              <h2 className="text-2xl font-orbitron font-bold text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-purple-600 mb-2">
-                H!P NETWORK
-              </h2>
-              <p className="text-xs font-mono opacity-60">DC FACTORY / UP-FRONT GROUP</p>
-            </div>
-
-            <div className="text-xs font-mono text-center md:text-right space-y-1">
-              <p>&copy; DC FACTORY All Rights Reserved.</p>
-              <p>Fanpage Dashboard. Scrap page.</p>
-            </div>
-
-          </div>
-        </div>
-      </footer>
-
-    </>
-  );
+function HomeIcon({ className = "" }) {
+  return <svg className={`home-icon ${className}`} width="24" height="24" viewBox="146 146 108 148"
+    preserveAspectRatio="none" aria-hidden="true">
+    <use href="/images/haronavi.svg#haronavi-star" />
+  </svg>;
 }
 
-export default Layout;
+const sections = [
+  { to: "/", label: "Inicio", icon: HomeIcon },
+  { to: "/profiles", label: "Perfiles", icon: Users },
+  { to: "/news", label: "Noticias", icon: Newspaper },
+  { to: "/events", label: "Eventos", icon: Ticket },
+  { to: "/schedules", label: "Agenda", icon: CalendarDays },
+  { to: "/releases", label: "Lanzamientos", icon: Disc3 },
+];
+const dockSections = [sections[1], sections[2], sections[0], sections[3], sections[5]];
+
+function Brand() {
+  return <Link className="brand" to="/" aria-label="Inicio HaroNavi">
+    <span className="brand-mark" aria-hidden="true" />
+    <div><strong>HaroNavi</strong><span>Hello! Project Fan Hub</span></div>
+  </Link>;
+}
+
+function MobileDock() {
+  const [collapsed, setCollapsed] = useState(false);
+  const homeLink = useRef(null);
+  const restoreFocus = useRef(false);
+
+  useEffect(() => {
+    if (!collapsed && restoreFocus.current) {
+      homeLink.current?.focus({ preventScroll: true });
+      restoreFocus.current = false;
+    }
+  }, [collapsed]);
+
+  useEffect(() => {
+    let anchor = window.scrollY;
+    function onScroll() {
+      const y = Math.max(0, window.scrollY);
+      if (y <= 16 || anchor - y >= 8) setCollapsed(false);
+      else if (y - anchor >= 16) setCollapsed(true);
+      else return;
+      anchor = y;
+    }
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  return <nav className={collapsed ? "dock glass is-collapsed" : "dock glass"} aria-label="Navegación móvil">
+    <ul hidden={collapsed}>{dockSections.map(({ to, label, icon: Icon }) =>
+      <li key={to}>
+        <NavLink to={to} ref={to === "/" ? homeLink : undefined} end={to === "/"} aria-label={label}>
+          <span><Icon className="icon" aria-hidden="true" /></span>
+        </NavLink>
+      </li>)}</ul>
+    {collapsed && <button type="button" aria-label="Expandir navegación" onClick={() => {
+      restoreFocus.current = true;
+      setCollapsed(false);
+    }}><HomeIcon /></button>}
+  </nav>;
+}
+
+export default function Layout({ children }) {
+  const { pathname } = useLocation();
+  const section = sections.find(({ to }) => pathname === to || pathname.startsWith(to + "/"));
+  const profileMatch = matchPath({ path: "/profiles/:groupSlug", end: false }, pathname);
+  const profileGroup = groups.find(({ id }) => id === profileMatch?.params.groupSlug);
+  const isProfiles = Boolean(matchPath("/profiles/*", pathname));
+
+  useLayoutEffect(() => {
+    const previous = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    return () => { window.history.scrollRestoration = previous; };
+  }, []);
+
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [pathname]);
+
+  return <div
+    className={profileGroup ? "group-theme" : undefined}
+    style={profileGroup ? { "--group-color": profileGroup.color } : undefined}
+  >
+    <div className="atmosphere" aria-hidden="true"><div className="ribbon" /></div>
+    <div className="shell">
+      <aside className="rail glass">
+        <Brand />
+        <nav aria-label="Navegación principal">{sections.map(({ to, label, icon: Icon }) =>
+          <NavLink key={to} to={to} end={to === "/"} className={({ isActive }) => isActive ? "navrow current" : "navrow"}>
+            <Icon className="icon" /><span>{label}</span>
+          </NavLink>)}</nav>
+        <div className="timezone"><Globe2 className="icon" />Hora de Japón<b>JST</b></div>
+      </aside>
+      <main>
+        <header className={isProfiles ? "mast mast--profiles" : "mast"}>
+          {!isProfiles && <h1>{section?.label}</h1>}<Brand />
+          <span className="mast-date desktop-date"><CalendarDays className="icon" />{new Intl.DateTimeFormat("es", { timeZone: "Asia/Tokyo", weekday: "long", month: "short", day: "numeric" }).format(new Date())}</span>
+          <Link className="mast-date mobile-schedule" to="/schedules"><CalendarDays className="icon" />Agenda</Link>
+        </header>
+        {children}
+      </main>
+    </div>
+    <MobileDock key={pathname} />
+  </div>;
+}

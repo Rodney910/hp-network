@@ -1,0 +1,112 @@
+.group-profile .group-banner.member-banner {
+  --member-banner-angle: 105deg;
+  --member-banner-tint: var(--member-color, var(--group-color));
+  grid-template-columns: minmax(0, .72fr) minmax(0, 1.28fr);
+  gap: .8rem;
+  padding: .95rem;
+  background: linear-gradient(var(--member-banner-angle), var(--member-banner-start, #fffffff2) 7%,
+    color-mix(in srgb, var(--member-banner-tint) 28%, white) 44%,
+    color-mix(in srgb, var(--member-banner-tint) 66%, white) 100%);
+}
+
+.member-banner--white {
+  --member-banner-start: #d2cfd7;
+}
+
+.member-banner .group-banner-photo {
+  background: transparent;
+}
+
+.member-banner .photo-carousel-slide {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.member-banner .group-banner-photo img {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: clamp(.9rem, 2vw, 1.5rem);
+}
+
+.member-banner-title {
+  font-size: clamp(1.85rem, 3.5vw, 3.45rem);
+  line-height: 1.06;
+}
+
+.member-name-ja {
+  margin-top: .55rem;
+  font-size: clamp(1rem, 1.7vw, 1.4rem);
+  font-weight: 650;
+}
+
+.member-name-kana {
+  margin-top: .1rem;
+  color: var(--muted);
+  font-size: .85rem;
+}
+
+.member-color {
+  display: inline-block;
+  max-width: 100%;
+  margin-top: .9rem;
+  padding: .3rem .75rem;
+  border: 1px solid #0002;
+  border-radius: 999px;
+  background: var(--member-color, var(--group-tint));
+  color: var(--member-color-ink, var(--ink));
+  font-size: .8rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.member-info {
+  padding: clamp(1rem, 2.5vw, 1.7rem);
+  border-radius: 1.25rem;
+}
+
+.member-info h2 {
+  margin-bottom: .65rem;
+  font-size: 1.15rem;
+  font-weight: 720;
+}
+
+.member-info dl > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 30%) minmax(0, 1fr);
+  gap: .35rem 1.1rem;
+  padding: .75rem 0;
+  font-size: .9rem;
+}
+
+.member-info dl > div + div {
+  border-top: 1px solid var(--group-edge);
+}
+
+.member-info dt {
+  color: var(--group-accent);
+  font-weight: 650;
+}
+
+.member-info dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+@media (max-width: 780px) {
+  .group-profile .group-banner.member-banner {
+    --member-banner-angle: 165deg;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .55rem;
+    padding: .65rem;
+  }
+}
+
+@media (max-width: 460px) {
+  .member-info dl > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

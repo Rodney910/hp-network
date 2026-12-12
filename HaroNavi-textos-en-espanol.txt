@@ -1,0 +1,283 @@
+HARONAVI — TEXTOS DE LA INTERFAZ Y PROPUESTAS EN ESPAÑOL
+Cada línea muestra el texto actual y su propuesta, separados por →.
+Los valores entre llaves se completan en pantalla.
+
+1. NAVEGACIÓN E INICIO
+
+Home → Inicio
+Perfiles → Perfiles
+News → Noticias
+Events → Eventos
+Schedules → Agenda
+Releases → Lanzamientos
+HaroNavi · Hello! Project Fan Hub → HaroNavi · Hello! Project Fan Hub
+Hello! Project Fan Hub → Hello! Project Fan Hub
+An independent Hello! Project news, schedule and releases dashboard. → Portal independiente de noticias, agenda y lanzamientos de Hello! Project.
+Japan time → Hora de Japón
+HaroNavi Home → Inicio HaroNavi
+Home view → Vista de Inicio
+Main navigation → Navegación principal
+Mobile navigation → Navegación móvil
+Expand navigation → Expandir navegación
+Posts → Publicaciones
+News & events → Noticias y eventos
+News, events and releases → Noticias, eventos y lanzamientos
+Radar → Radar
+View all → Ver todo
+View all {label} → Ver todas las noticias / Ver todos los eventos / Ver todos los lanzamientos
+No items available. → Aún no hay novedades en esta sección.
+Updates are temporarily unavailable. → No se pudieron cargar las novedades.
+Retry → Reintentar
+
+Textos que conservaría
+• Cargando actualidad…
+• Últimas noticias por grupo
+• Últimas noticias
+• Noticias
+• Noticia anterior
+• Siguiente noticia
+
+2. PUBLICACIONES, PERFILES Y GALERÍA
+
+Artist feed → Feed 
+Feed → Feed 
+Filtered → Con filtros
+Latest → Más recientes
+Source → Fuente
+All sources → Todas las fuentes
+Group → Grupo
+All groups → Todos los grupos
+Author → Autora
+All authors → Todas las autoras
+Posts are temporarily unavailable. → No se pudieron cargar las publicaciones.
+No posts yet. → Aún no hay publicaciones.
+Info → Info
+Perfil individual → Perfil de integrante
+No se pudo cargar la lista. → No se pudo cargar la lista de integrantes.
+El perfil oficial no está disponible en este momento. → El perfil oficial no está disponible por el momento.
+Volver a Perfiles → Volver a perfiles
+Oficiales → Fotos oficiales
+La sesión de carga de la galería venció. → La sesión de la galería venció.
+Volver a cargar el mes → Recargar el mes
+Abrir publicación en foto {n} de {total} → Abrir publicación en la foto {n} de {total}
+
+Textos que conservaría en publicaciones y perfiles
+• Cargando publicaciones…
+• Ver perfil de {autora}
+• Grupos e integrantes de Hello! Project
+• Presentación del grupo
+• Integrantes
+• Contenido del grupo
+• Contenido de la integrante
+• Ruta de navegación
+• Grupo no encontrado
+• No hay información oficial disponible.
+• No se pudo cargar la ficha oficial.
+• Información
+• Galería
+• Procedencia
+• Fecha de nacimiento
+• Ingreso
+• Apodos
+• Tipo de sangre
+• Color
+• Aficiones
+• Habilidades
+• Géneros musicales favoritos
+• Deportes favoritos
+• Lema
+• Embajadora
+• Certificaciones
+
+Textos que conservaría en galería y visor
+• Ameblo
+• Fuente de las fotos
+• Mes
+• Año anterior
+• Año siguiente
+• Publicación de Ameblo
+• Texto de la publicación
+• Cargando publicación…
+• No se pudo cargar la publicación.
+• Cerrar publicación
+• Fotos de la publicación
+• Foto anterior
+• Siguiente foto
+• Mostrar foto {n} en el visor
+• Foto original
+• Cerrar foto
+• Cargando foto original…
+• No se pudo mostrar la foto original.
+• Foto de la galería
+• Abrir foto {n} de {título}
+• Descargar foto
+• Cargando fotos de Ameblo…
+• No hay fotos para este mes.
+• No se pudieron cargar las fotos.
+• No hay fotos oficiales disponibles.
+• Cargando fotos oficiales del grupo…
+• Cargando fotos oficiales de integrantes…
+• No se pudieron cargar todas las fotos de integrantes.
+• Reintentar
+
+3. NOTICIAS
+
+NEWS → Noticias
+Official Hello! Project news, read from the versioned archive. → Noticias y comunicados oficiales de Hello! Project.
+Search news → Buscar noticias
+{n} STORIES → 1 noticia / {n} noticias
+PICK UP → Grupos
+ALL → Todos
+YEAR → Año
+All years → Todos los años
+PAGE → Página
+Could not load the news archive. → No se pudo cargar el archivo de noticias.
+Back to news → Volver a noticias
+This news item could not be loaded. → No se pudo cargar la noticia.
+Open original source → Abrir la fuente original
+
+Textos que conservaría
+• Cargando noticias…
+• Cargando detalle…
+
+4. EVENTOS Y AGENDA
+
+EVENTS → Eventos
+SCHEDULE → Agenda
+Concerts, events, stage appearances and streams from the shared schedule dataset. → Conciertos, eventos, obras y transmisiones de Hello! Project.
+Every Hello! Project appearance, organized around the calendar. → Consulta las actividades de Hello! Project en el calendario.
+Search schedule → Buscar en la agenda
+Search schedule titles and venues → Buscar por título o lugar
+Search titles or venues → Buscar por título o lugar
+SELECTED DAY → Día seleccionado
+MONTH VIEW → Vista mensual
+Previous month → Mes anterior
+Next month → Mes siguiente
+Show the full month → Ver el mes completo
+Sun / Mon / Tue / Wed / Thu / Fri / Sat → dom. / lun. / mar. / mié. / jue. / vie. / sáb.
+CATEGORY → Categoría
+ALL → Todas
+Filters → Filtros
+Schedule filters → Filtros de la agenda
+FILTER SCHEDULE → Filtrar agenda
+Close filters → Cerrar filtros
+No filters applied → Sin filtros
+{n} active filter(s) → 1 filtro activo / {n} filtros activos
+PICK UP → Grupos
+MEMBERS → Integrantes
+All groups → Todos los grupos
+All members → Todas las integrantes
+Search → Buscar
+Search groups / Search members → Buscar grupos / Buscar integrantes
+{n} selected → {n} en la selección
+Clear selection → Quitar selección
+Clear all → Quitar todos los filtros
+Close → Cerrar
+FanClub only → Solo para el FanClub
+FC → FC
+{n} items → 1 actividad / {n} actividades
+All day → Todo el día
+UPDATE → Actualizado
+Could not load the schedule. Please try again. → No se pudo cargar la agenda. Inténtalo de nuevo.
+No scheduled items match these filters. → No hay actividades que coincidan con estos filtros.
+Back to schedule → Volver a la agenda
+This schedule item could not be loaded. → No se pudo cargar la actividad.
+EVENT DETAILS → Detalles de la actividad
+View release details → Ver el lanzamiento
+Google Calendar → Añadir a Google Calendar
+iCalendar → Descargar archivo de calendario
+
+Categorías y tipos
+RELEASE → Lanzamientos / Lanzamiento
+EVENT → Eventos / Evento
+MEDIA → Medios
+ANNIVERSARY → Aniversarios / Aniversario
+OTHER → Otros / Otro
+TICKET → Entradas
+CONCERT → Concierto
+STAGE → Teatro
+STREAM → Transmisión
+TV → TV
+RADIO → Radio
+MAGAZINE → Revista
+WEB → Web
+BIRTHDAY → Cumpleaños
+
+Textos que conservaría
+• Cargando eventos…
+• Cargando agenda…
+
+5. LANZAMIENTOS
+
+RELEASES → Lanzamientos
+RELEASE → Lanzamiento
+NEW RELEASE → Novedades
+Singles, albums, video, digital releases and books. → Sencillos, álbumes, EP, videos, lanzamientos digitales, fotolibros y libros.
+Search releases → Buscar lanzamientos
+Search title or artist → Buscar por título o artista
+Release genre → Tipo de lanzamiento
+All types → Todos los tipos
+Single → Sencillo
+Album → Álbum
+EP → EP
+Video → Video
+Digital → Digital
+Photo book → Fotolibro
+Book → Libro
+Release year → Año de lanzamiento
+All years → Todos los años
+Release date order → Orden por fecha
+Newest first → Más recientes primero
+Oldest first → Más antiguos primero
+PICK UP → Grupos
+ARTIST NAME → Artistas
+Choose a group or browse the full catalog. → Elige un grupo o explora el catálogo completo.
+Choose one or more release artists. → Selecciona uno o más artistas.
+Search release artists → Buscar artistas
+Search artist names → Buscar por nombre
+No artist names match this view. → No se encontraron artistas con esos filtros.
+{n} selected → {n} en la selección
+Clear selection → Quitar selección
+ALL → Todos
+A-Z → A-Z
+Clear {n} filter(s) → Quitar filtros
+Could not load the release archive. → No se pudo cargar el catálogo de lanzamientos.
+No releases match these filters. → No hay lanzamientos que coincidan con estos filtros.
+PAGE → Página
+Back to releases → Volver a lanzamientos
+This release could not be loaded. → No se pudo cargar el lanzamiento.
+Cover unavailable → Portada no disponible
+
+Texto que conservaría
+• Cargando lanzamientos…
+
+6. FRASES DEL DIRECTORIO DE GRUPOS
+
+Morning Musume ’26
+Ever-changing members, everlasting spirit. → Las integrantes cambian. El espíritu permanece.
+
+ANGERME
+Angel hearts, shared tears. → Corazones de ángel, lágrimas compartidas.
+
+Juice=Juice
+Always fresh, each with her own flavor. → Siempre frescas, cada una con su propio sabor.
+
+Tsubaki Factory
+Evergreen beauty and strength. → Belleza y fuerza que perduran.
+
+BEYOOOOONDS
+Beyond boundaries, into the future. → Más allá de los límites, hacia el futuro.
+
+OCHA NORMA
+A new standard for a new generation. → Un nuevo estándar para una nueva generación.
+
+Rosy Chronicle
+Writing a rosy history, page by page. → Una historia de rosas, página a página.
+
+7. IDIOMA, FECHAS Y TEXTOS COMUNES
+
+• Idioma predeterminado de la página: español (lang="es").
+• Cabecera, fechas, meses y días: formato en español.
+• Hora de Japón y sigla JST: se conservan donde ya se muestran.
+• Indicador general de carga: Cargando…
+• Los nombres oficiales, los títulos y el contenido procedentes de las fuentes conservan su idioma original.

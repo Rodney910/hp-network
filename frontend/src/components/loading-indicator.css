@@ -1,0 +1,65 @@
+.loading-indicator {
+  display: grid;
+  place-items: center;
+  min-height: 9rem;
+}
+
+.loading-indicator--compact {
+  min-height: 4.5rem;
+}
+
+.loading-indicator-visual {
+  animation: loading-reveal .18s ease .22s both;
+}
+
+.loading-indicator-logo {
+  display: block;
+  width: 2.5rem;
+  aspect-ratio: 10 / 11;
+  background: var(--loading-color-1);
+  mask: url("/images/haronavi.svg") center / contain no-repeat;
+  animation: loading-pulse 1s ease-in-out infinite, loading-palette 7s steps(1, end) infinite;
+}
+
+.loading-indicator--compact .loading-indicator-logo {
+  width: 1.65rem;
+}
+
+.loading-indicator-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@keyframes loading-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes loading-pulse {
+  0%, 100% { transform: scale(.94); opacity: .78; }
+  50% { transform: scale(1.12); opacity: 1; }
+}
+
+@keyframes loading-palette {
+  0% { background: var(--loading-color-1); }
+  14.2857% { background: var(--loading-color-2); }
+  28.5714% { background: var(--loading-color-3); }
+  42.8571% { background: var(--loading-color-4); }
+  57.1429% { background: var(--loading-color-5); }
+  71.4286% { background: var(--loading-color-6); }
+  85.7143% { background: var(--loading-color-7); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-indicator-visual, .loading-indicator-logo {
+    animation: none;
+  }
+
+  .loading-indicator-logo {
+    background: var(--group-color, var(--violet));
+  }
+}

@@ -1,56 +1,109 @@
-function HeroBanner() {
+import { useEffect, useMemo, useState } from "react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
+import { groups } from "../config/groups.config";
+import { getNews } from "../services/api";
+import { getNewsNavigation } from "../utils/newsNavigation";
+import ArchiveItemLink from "./ArchiveItemLink";
+
+const slideDuration = 8000;
+const emptyNews = [];
+const newsFilters = (groupId) => ({ groupId, pageSize: 1, type: "NEWS" });
+
+export default function HeroBanner({ news = emptyNews }) {
+  const [latest, setLatest] = useState(() => Object.fromEntries(groups.map(({ artistId }) => [
+    artistId, getNews.peek(newsFilters(artistId))?.items[0],
+  ])));
+  const [selectedGroup, setSelectedGroup] = useState(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    Promise.allSettled(groups.map(({ artistId }) => getNews(newsFilters(artistId), controller.signal)))
+      .then((results) => {
+        if (controller.signal.aborted) return;
+        setLatest((previous) => {
+          const next = { ...previous };
+          results.forEach((result, index) => {
+            if (result.status === "fulfilled") next[groups[index].artistId] = result.value.items[0];
+          });
+          return next;
+        });
+      });
+    return () => controller.abort();
+  }, []);
+
+  const slides = useMemo(() => groups.flatMap((artist) => {
+    const story = latest[artist.artistId] ?? news.find((item) =>
+      item.type === "NEWS" && item.artistIds?.includes(artist.artistId),
+    );
+    return story ? [{ artist, story }] : [];
+  }), [latest, news]);
+
+  const activeIndex = Math.max(0, slides.findIndex(({ artist }) => artist.artistId === selectedGroup));
+  const { artist, story } = slides[activeIndex] ?? { artist: groups[0] };
+  const navigation = story
+    ? getNewsNavigation(story)
+    : { type: "route", to: "/news?group=" + artist.artistId };
+
+  useEffect(() => {
+    if (slides.length < 2 || hovered || focused) return;
+
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let timer;
+    function schedule() {
+      window.clearTimeout(timer);
+      if (motion.matches || document.hidden) return;
+      timer = window.setTimeout(() => {
+        setSelectedGroup(slides[(activeIndex + 1) % slides.length].artist.artistId);
+      }, slideDuration);
+    }
+
+    schedule();
+    motion.addEventListener("change", schedule);
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      window.clearTimeout(timer);
+      motion.removeEventListener("change", schedule);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+  }, [activeIndex, focused, hovered, slides]);
+
+  function move(step) {
+    const index = (activeIndex + step + slides.length) % slides.length;
+    setSelectedGroup(slides[index].artist.artistId);
+  }
+
   return (
-    <section className="relative h-[450px] rounded-3xl overflow-hidden mb-20 border border-white/20 backdrop-blur-md bg-white/5 shadow-[0_20px_60px_rgba(99,102,241,0.15)] group">
-
-      {/* Imagen de fondo encapsulada (evita bordes rotos en la animación) */}
-      <div className="absolute inset-0 z-0 overflow-hidden rounded-3xl pointer-events-none">
-        <div
-          className="absolute inset-0 bg-cover bg-center animate-hero-pan scale-110"
-          style={{
-            backgroundImage: "url(https://wallpapercave.com/wp/wp4601292.jpg)"
-          }}
-        />
-      </div>
-
-      {/* Overlays estructurados para máxima legibilidad */}
-      {/* 1. Gradiente lateral principal */}
-      <div className="absolute inset-0 z-0 bg-gradient-to-r from-indigo-900/90 via-indigo-800/50 to-transparent mix-blend-multiply" />
-      {/* 2. Gradiente inferior (protege el texto si la imagen es muy clara abajo) */}
-      <div className="absolute inset-0 z-0 bg-gradient-to-t from-slate-900/80 via-transparent to-transparent" />
-
-      {/* Glow ambiental sutil */}
-      <div className="absolute -top-40 -left-40 w-[600px] h-[600px] bg-indigo-500/30 blur-[120px] pointer-events-none z-0" />
-
-      {/* Contenido */}
-      <div className="relative z-10 h-full flex flex-col justify-end px-10 pb-10">
-
-        {/* Corrección Semántica: Un solo H1 con spans internos */}
-        <h1 className="font-orbitron text-4xl md:text-5xl lg:text-6xl font-black leading-tight tracking-tight drop-shadow-[0_0_12px_rgba(255,255,255,0.25)]">
-          <span className="block text-white">HELLO! PROJECT</span>
-          <span className="block text-cyan-300 drop-shadow-[0_0_18px_rgba(34,211,238,0.6)]">
-            NETWORK
-          </span>
-        </h1>
-
-        {/* Corrección del ancho (max-w-md) y fondo tipo cristal para resaltar */}
-        <p className="text-indigo-100/90 mt-5 max-w-md text-sm md:text-base leading-relaxed backdrop-blur-sm bg-black/10 p-3 rounded-lg border border-white/10">
-          Hub estructurado de información reconstruida bajo una identidad
-          visual independiente.
-        </p>
-
-        <div className="flex flex-wrap gap-4 mt-8">
-          <button className="px-8 py-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 transition-all duration-300 font-orbitron tracking-widest text-xs font-bold text-white shadow-[0_0_20px_rgba(79,70,229,0.4)] hover:shadow-[0_0_30px_rgba(79,70,229,0.7)] hover:-translate-y-1">
-            EXPLORE UNITS
+    <section className="hero" aria-label="Últimas noticias por grupo"
+      onPointerEnter={(event) => { if (event.pointerType !== "touch") setHovered(true); }}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
+      {(slides.length > 0 ? slides.map((slide) => slide.artist) : [artist]).map((group) => (
+        <img key={group.id} className={`hero-photo${group.id === artist.id ? " hero-photo--current" : ""}`}
+          src={group.img} alt="" />
+      ))}
+      <div className="hero-shade" />
+      <ArchiveItemLink className="hero-link" navigation={navigation} returnTo="/">
+        <div className="hero-copy" key={`${artist.id}/${story?.id ?? ""}`}>
+          <span className="glass-tag"><Sparkles size={13} aria-hidden="true" />{story ? "Últimas noticias" : "Noticias"}</span>
+          <div>
+            <h2 lang={story ? "ja" : undefined}>{story?.title ?? artist.name}</h2>
+            <div className="hero-meta">{artist.name} {navigation && <ArrowUpRight size={15} aria-hidden="true" />}</div>
+          </div>
+        </div>
+      </ArchiveItemLink>
+      {slides.length > 1 && (
+        <div className="hero-controls">
+          <button type="button" aria-label="Noticia anterior" onClick={() => move(-1)}>
+            <ChevronLeft size={19} aria-hidden="true" />
           </button>
-
-          {/* Botón secundario con efecto glassmorphism */}
-          <button className="px-8 py-3.5 rounded-lg border border-white/30 backdrop-blur-md bg-white/5 hover:bg-white/15 transition-all duration-300 font-orbitron tracking-widest text-xs font-bold text-white hover:-translate-y-1">
-            LATEST NEWS
+          <button type="button" aria-label="Siguiente noticia" onClick={() => move(1)}>
+            <ChevronRight size={19} aria-hidden="true" />
           </button>
         </div>
-      </div>
+      )}
     </section>
   );
 }
-
-export default HeroBanner;

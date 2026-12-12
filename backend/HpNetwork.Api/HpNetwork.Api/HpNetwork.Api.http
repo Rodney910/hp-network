@@ -1,6 +1,34 @@
-@HpNetwork.Api_HostAddress = http://localhost:5241
+@Host = http://localhost:5241
 
-GET {{HpNetwork.Api_HostAddress}}/weatherforecast/
+GET {{Host}}/api/health
 Accept: application/json
 
 ###
+
+GET {{Host}}/api/home
+Accept: application/json
+
+###
+
+GET {{Host}}/api/news?page=1&pageSize=20&type=NEWS
+Accept: application/json
+
+###
+
+GET {{Host}}/api/schedules?from=2026-07-01&to=2026-07-31
+Accept: application/json
+
+###
+
+GET {{Host}}/api/events?from=2026-07-01&to=2026-07-31&types=CONCERT,EVENT,STAGE,STREAM
+Accept: application/json
+
+###
+
+GET {{Host}}/api/releases?newOnly=true&pageSize=8
+Accept: application/json
+
+###
+
+GET {{Host}}/api/filter-options
+Accept: application/json

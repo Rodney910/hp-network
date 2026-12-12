@@ -1,0 +1,125 @@
+.profiles-heading {
+  margin-bottom: 1.5rem;
+}
+
+.profiles-heading h1 {
+  font-size: clamp(2rem, 4.4vw, 2.85rem);
+  font-weight: 730;
+  letter-spacing: -.068em;
+  line-height: 1.1;
+}
+
+.profiles-heading p {
+  margin-top: .35rem;
+  color: var(--muted);
+  font-size: .95rem;
+}
+
+.profiles-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+
+.profile-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: .45rem;
+  text-align: start;
+  border: 2px solid var(--edge);
+  border-radius: 1.65rem;
+  background: linear-gradient(120deg, #ffffffe0, var(--surface));
+  box-shadow: var(--panel-shadow), 0 0 18px 1px transparent;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.profile-card:hover,
+.profile-card:focus-visible {
+  border-color: var(--group-color);
+  box-shadow: var(--panel-shadow), 0 0 18px 1px color-mix(in srgb, var(--group-color) 34%, transparent);
+}
+
+.profile-card:focus-visible {
+  outline: 2px solid var(--group-color);
+  outline-offset: 2px;
+}
+
+.profile-card:active {
+  background: color-mix(in srgb, var(--group-color) 10%, white);
+}
+
+.profile-card-photo {
+  width: 100%;
+  aspect-ratio: 810 / 533;
+  border-radius: 1.2rem;
+  overflow: hidden;
+  background: #ffffff60;
+}
+
+.profile-card-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.profile-card-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .75rem;
+  width: 100%;
+  padding: .9rem .7rem .75rem;
+}
+
+.profile-card-copy {
+  display: grid;
+  gap: .18rem;
+  color: var(--muted);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+
+.profile-card-copy strong {
+  color: var(--ink);
+  font-size: clamp(1.25rem, 2.3vw, 1.5rem);
+  line-height: 1.2;
+  letter-spacing: -.035em;
+}
+
+.profile-card-copy em {
+  margin-top: .28rem;
+  font-size: .925rem;
+}
+
+.profile-card-chevron {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1px solid color-mix(in srgb, var(--group-color) 33%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--group-color) 9%, #ffffffb3);
+  color: var(--muted);
+  transition: color 160ms ease, border-color 160ms ease;
+}
+
+.profile-card:is(:hover, :focus-visible) .profile-card-chevron {
+  border-color: color-mix(in srgb, var(--group-color) 65%, transparent);
+  color: color-mix(in srgb, var(--group-color) 70%, var(--ink));
+}
+
+@media (max-width: 780px) {
+  .profiles-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-card,
+  .profile-card-chevron {
+    transition: none;
+  }
+}
