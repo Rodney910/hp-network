@@ -25,6 +25,15 @@ export function readCachedResponse(url, { maxAge, persist }) {
   return undefined;
 }
 
+export function removeCachedResponse(url) {
+  memory.delete(url.href);
+  try {
+    window.localStorage.removeItem(storagePrefix + url.href);
+  } catch {
+    // Storage can be unavailable.
+  }
+}
+
 export function saveCachedResponse(url, data, { persist }) {
   const key = url.href;
   const entry = { data, savedAt: Date.now() };

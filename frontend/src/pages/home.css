@@ -251,6 +251,11 @@
   letter-spacing: -.035em;
 }
 
+.identity .author-romaji {
+  font-size: .99rem;
+  font-weight: 400;
+}
+
 .by-meta {
   display: flex;
   align-items: center;
@@ -542,6 +547,10 @@
   box-shadow: 0 0 0 1px #cdb6e4;
 }
 
+.source-link .social-icon {
+  color: var(--brand-color);
+}
+
 .source-link {
   margin-top: 14px;
   color: var(--muted);
@@ -646,6 +655,121 @@
 
 .byline .identity a:hover {
   text-decoration: underline;
+}
+
+.feed > .section-head {
+  flex-wrap: wrap;
+}
+
+.feed-controls {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  gap: .45rem;
+  font-size: .76rem;
+  font-weight: 600;
+}
+
+.feed-source, .feed-controls summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.25rem;
+  border: 1px solid var(--edge);
+  border-radius: 2rem;
+  background: #ffffffa8;
+  color: var(--ink);
+  font: inherit;
+}
+
+.feed-source {
+  position: relative;
+}
+
+.feed-source svg {
+  pointer-events: none;
+  position: absolute;
+  left: .65rem;
+  color: var(--brand-color, var(--muted));
+}
+
+.feed-source svg:last-child {
+  left: auto;
+  right: .5rem;
+}
+
+.feed-source select {
+  appearance: none;
+  field-sizing: content;
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+  color: inherit;
+  font: inherit;
+  padding: .55rem 1.65rem .55rem 1.95rem;
+  cursor: pointer;
+}
+
+.feed-controls .feed-filters summary {
+  padding: .4rem .7rem;
+}
+
+.feed-controls details[open] summary, .feed-controls summary:hover, .feed-source:hover {
+  background: white;
+  color: var(--group-accent, var(--violet));
+}
+
+.feed-filter-count {
+  display: grid;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 50%;
+  background: var(--group-accent, var(--violet));
+  color: white;
+  font-size: .68rem;
+}
+
+.feed-controls .feed-filter-menu {
+  top: calc(100% + .4rem);
+  width: min(17rem, 100vw - 3rem);
+  grid-template-columns: minmax(0, 1fr);
+  gap: .85rem;
+  background: #faf9ff;
+  box-shadow: 0 12px 30px #30204c22;
+}
+
+.feed-controls .feed-filter-menu label {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .35rem;
+}
+
+.feed-controls .feed-filter-menu select {
+  min-width: 0;
+  font: inherit;
+  border: 1px solid #ded9eb;
+}
+
+.feed-controls :disabled {
+  opacity: .6;
+}
+
+.feed-filter-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.feed-filter-actions button {
+  font: inherit;
+  color: var(--muted);
+  padding: .55rem .4rem;
+}
+
+.feed-filter-actions button[type="submit"] {
+  border-radius: 2rem;
+  padding-inline: 1.2rem;
+  background: var(--group-accent, var(--violet));
+  color: white;
 }
 
 .feed-filters {

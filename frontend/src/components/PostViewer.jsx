@@ -1,15 +1,17 @@
+import ExternalLink from "./ExternalLink";
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
 import { groups } from "../config/groups.config";
 import useDetail from "../hooks/useDetail";
 import usePhotoCarousel from "../hooks/usePhotoCarousel";
-import { getAmebloPost, getGalleryPhotoDownloadUrl } from "../services/api";
+import InstagramVideo from "./InstagramVideo";
+import { getAmebloPost, getInstagramPost, getFeedPhotoDownloadUrl, getGalleryPhotoDownloadUrl } from "../services/api";
 import AmebloMediaPreview from "./AmebloMediaPreview";
 import DetailHtml from "./DetailHtml";
 import GroupTag from "./GroupTag";
 import LoadingIndicator from "./LoadingIndicator";
-import "./ameblo-post-viewer.css";
+import "./post-viewer.css";
 
 const publishedFormat = new Intl.DateTimeFormat("es", {
   timeZone: "Asia/Tokyo", dateStyle: "medium", timeStyle: "short",
@@ -21,10 +23,10 @@ function PostMetadata({ post }) {
   return (
     <header className="post-viewer-heading">
       <div className="post-viewer-meta">
-        <span>Ameblo</span>
+        <span>{post.source || "Ameblo"}</span>
         {group && <GroupTag label={group.name} artistId={group.artistId} />}
       </div>
-      <h2 lang="ja">{post.title || "Publicación de Ameblo"}</h2>
+      <h2 lang="ja">{post.title || `Publicación de ${post.source || "Ameblo"}`}</h2>
       <div className="post-viewer-meta">
         {post.author && <strong lang="ja">{post.author}</strong>}
         {post.published && <time dateTime={post.published}>{publishedFormat.format(new Date(post.published))} JST</time>}
@@ -33,11 +35,22 @@ function PostMetadata({ post }) {
   );
 }
 
+function InstagramPhoto({ photo, alt, active }) {
+  const [loaded, setLoaded] = useState(false);
+  return <>
+    {!loaded && <img src={photo.previewUrl} alt={alt} draggable={false} loading={active ? "eager" : "lazy"} />}
+    {(active || loaded) && <img src={photo.originalUrl} alt={alt} draggable={false}
+      style={loaded ? undefined : { display: "none" }} onLoad={() => setLoaded(true)} />}
+  </>;
+}
+
 function PostContent({ post, reference }) {
-  const matchedPhoto = post.photos.findIndex(({ originalUrl }) => originalUrl === reference.originalUrl);
+  const matchedPhoto = post.photos.findIndex(({ originalUrl, previewUrl }) =>
+    (previewUrl || originalUrl) === reference.originalUrl);
   const initialIndex = matchedPhoto >= 0 ? matchedPhoto : Math.min(reference.index ?? 0, Math.max(0, post.photos.length - 1));
   const { index, showPhoto, trackProps } = usePhotoCarousel(post.photos.length, initialIndex);
   const selected = post.photos[index];
+  const instagram = post.source === "Instagram";
   const html = post.contentHtml;
   const [mediaSlots, setMediaSlots] = useState(null);
 
@@ -64,34 +77,45 @@ function PostContent({ post, reference }) {
   return (
     <div className="post-viewer-layout">
       {selected && (
-        <div className="post-viewer-media" role="group" aria-label="Fotos de la publicación">
+        <div className="post-viewer-media" role="group" aria-label="Galería de la publicación">
           <div className="post-viewer-frame">
             <div className="photo-carousel-track" {...trackProps}>
-              {post.photos.map(({ originalUrl }, position) => (
-                <div className="photo-carousel-slide" key={originalUrl} aria-hidden={position !== index}>
-                  <img src={originalUrl} alt={`Foto ${position + 1} de ${post.photos.length}`}
-                    draggable={false} loading={position === initialIndex ? "eager" : "lazy"} referrerPolicy="no-referrer" />
+              {post.photos.map((photo, position) => (
+                <div className="photo-carousel-slide" key={photo.originalUrl + position} aria-hidden={position !== index}>
+                  {photo.videoUrl && position === index
+                    ? <InstagramVideo key={photo.videoUrl} src={photo.videoUrl} poster={photo.originalUrl} postUrl={post.url}
+                        label={`Video de Instagram · ${position + 1} de ${post.photos.length}`} />
+                    : photo.previewUrl && !photo.video
+                    ? <InstagramPhoto photo={photo} active={position === index}
+                        alt={`Foto ${position + 1} de ${post.photos.length}`} />
+                    : <img src={photo.originalUrl} alt={`Foto ${position + 1} de ${post.photos.length}`}
+                    draggable={false} loading={position === initialIndex ? "eager" : "lazy"} referrerPolicy="no-referrer" />}
                 </div>
               ))}
             </div>
             {post.photos.length > 1 && <>
-              <button className="post-viewer-arrow post-viewer-arrow--previous" type="button" aria-label="Foto anterior"
+              <button className="post-viewer-arrow post-viewer-arrow--previous" type="button" aria-label="Anterior"
                 disabled={index === 0} onClick={() => showPhoto(index - 1)}><ChevronLeft size={20} aria-hidden="true" /></button>
-              <button className="post-viewer-arrow post-viewer-arrow--next" type="button" aria-label="Siguiente foto"
+              <button className="post-viewer-arrow post-viewer-arrow--next" type="button" aria-label="Siguiente"
                 disabled={index === post.photos.length - 1} onClick={() => showPhoto(index + 1)}><ChevronRight size={20} aria-hidden="true" /></button>
             </>}
           </div>
           <div className="post-viewer-photo-actions">
-            <span aria-live="polite" aria-label={`Foto ${index + 1} de ${post.photos.length}`}>{index + 1} / {post.photos.length}</span>
-            <a href={getGalleryPhotoDownloadUrl({ ...post, index: selected.index })} download>
+            <span aria-live="polite" aria-label={`Elemento ${index + 1} de ${post.photos.length}`}>{index + 1} / {post.photos.length}</span>
+            {selected.video ? (
+              <ExternalLink href={post.url}>Ver en Instagram ↗</ExternalLink>
+            ) : <a href={instagram ? getFeedPhotoDownloadUrl(post.url, selected.index)
+              : getGalleryPhotoDownloadUrl({ ...post, index: selected.index })} download>
               <Download size={17} aria-hidden="true" /> Descargar foto
-            </a>
+            </a>}
           </div>
         </div>
       )}
       <article className="post-viewer-text" aria-label="Texto de la publicación" tabIndex={0}>
         <PostMetadata post={post} />
-        <div className="post-viewer-body" ref={attachBody} lang="ja" onClick={selectInlinePhoto}
+        {instagram ? (
+          <div className="post-viewer-body post-viewer-caption" lang="ja">{post.body}</div>
+        ) : <div className="post-viewer-body" ref={attachBody} lang="ja" onClick={selectInlinePhoto}
           onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") selectInlinePhoto(event); }}>
           <PostHtml html={html} />
           {mediaSlots && mediaSlots.html === html && mediaSlots.slots.map((slot, position) => createPortal(
@@ -100,14 +124,18 @@ function PostContent({ post, reference }) {
             slot,
             position,
           ))}
-        </div>
+        </div>}
       </article>
     </div>
   );
 }
 
 function PostRequest({ reference, onRetry }) {
-  const { data: post, loading, error } = useDetail(getAmebloPost, reference.blog, reference.entryId);
+  const { data: post, loading, error } = useDetail(
+    reference.shortcode ? getInstagramPost : getAmebloPost,
+    reference.shortcode || reference.blog,
+    reference.entryId,
+  );
   if (post) return <PostContent post={post} reference={reference} />;
 
   return (
@@ -126,7 +154,7 @@ function PostRequest({ reference, onRetry }) {
   );
 }
 
-export default function AmebloPostViewer({ reference, onClose }) {
+export default function PostViewer({ reference, onClose }) {
   const dialog = useRef(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -137,7 +165,7 @@ export default function AmebloPostViewer({ reference, onClose }) {
   }, []);
 
   return (
-    <dialog className="post-viewer" ref={dialog} aria-label="Publicación de Ameblo"
+    <dialog className="post-viewer" ref={dialog} aria-label={`Publicación de ${reference.source || "Ameblo"}`}
       onClose={(event) => { if (!event.currentTarget.open) onClose(); }}
       onClick={(event) => { if (event.currentTarget === event.target) event.currentTarget.close(); }}>
       <div className="post-viewer-shell">

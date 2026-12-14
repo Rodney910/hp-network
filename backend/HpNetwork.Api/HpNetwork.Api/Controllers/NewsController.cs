@@ -1,4 +1,5 @@
 ﻿using HpNetwork.Api.Dtos;
+using HpNetwork.Api.Models;
 using HpNetwork.Api.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -25,11 +26,8 @@ public class NewsController : ControllerBase
         [FromQuery] string? q = null,
         CancellationToken ct = default)
     {
-        if (page < 1)
-            return BadRequest("Page must be >= 1");
-
-        if (pageSize is < 1 or > 100)
-            return BadRequest("PageSize must be between 1 and 100");
+        if (ArchivePagination.Validate(page, pageSize) is { } error)
+            return BadRequest(error);
 
         var result = await _service.GetNewsAsync(
             page,

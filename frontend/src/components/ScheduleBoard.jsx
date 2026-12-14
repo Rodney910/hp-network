@@ -1,6 +1,7 @@
 import { ChevronRight, ExternalLink, Search } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import ArchiveItemLink from "./ArchiveItemLink";
+import { useLocation, useSearchParams } from "react-router-dom";
 import useDetail from "../hooks/useDetail";
 import useFilterOptions from "../hooks/useFilterOptions";
 import { getEvents, getSchedules } from "../services/api";
@@ -22,6 +23,9 @@ import {
 import { getScheduleCategorySections, scheduleTypeLabels } from "../config/scheduleFilters.config";
 import SectionHeader from "./SectionHeader";
 
+const japanDate = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit",
+});
 const EVENT_TYPES = ["CONCERT", "EVENT", "STAGE", "STREAM"];
 const ALL_TYPES = [
   "RELEASE",
@@ -57,12 +61,15 @@ function ScheduleBoard({ eventOnly = false }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
   const filterOptions = useFilterOptions();
-  const monthParam = searchParams.get("month") ?? "";
+  const today = japanDate.format(new Date());
+  const dayParam = searchParams.get("day") ?? "";
+  const monthParam = searchParams.get("month") || (isValidDay(dayParam) ? dayParam.slice(0, 7) : "");
+  const currentMonth = today.slice(0, 7);
   const groupParam = searchParams.get("groups") ?? "";
   const memberParam = searchParams.get("members") ?? "";
   const typesParam = searchParams.get("types") ?? "";
-  const month = useMemo(() => parseMonthParam(monthParam), [monthParam]);
-  const selectedDate = parseDateParam(searchParams.get("day"), month);
+  const month = useMemo(() => parseMonthParam(monthParam, currentMonth), [monthParam, currentMonth]);
+  const selectedDate = isValidDay(dayParam) && dayParam.startsWith(formatMonthParam(month)) ? dayParam : "";
   const selectedGroupIds = useMemo(
     () => parseIntList(groupParam),
     [groupParam],
@@ -205,6 +212,7 @@ function ScheduleBoard({ eventOnly = false }) {
       <div className="schedule-layout">
         <aside className="schedule-sidebar">
           <ScheduleCalendar
+            today={today}
             month={month}
             selectedDate={selectedDate}
             onPrevious={() => changeMonth(-1)}
@@ -212,7 +220,7 @@ function ScheduleBoard({ eventOnly = false }) {
             onSelectDate={(day) =>
               updateSearchParams(
                 setSearchParams,
-                { day: day || null },
+                { month: formatMonthParam(month), day: day || null },
                 { resetPage: false },
               )
             }
@@ -446,31 +454,10 @@ function ScheduleItem({ item, returnTo }) {
     </div>
   );
 
-  if (!navigation) {
-    return <div className={className}>{content}</div>;
-  }
-
-  if (navigation.type === "external") {
-    return (
-      <a
-        href={navigation.href}
-        target={navigation.opensInNewTab ? "_blank" : undefined}
-        rel={navigation.opensInNewTab ? "noopener noreferrer" : undefined}
-        className={className}
-      >
-        {content}
-      </a>
-    );
-  }
-
   return (
-    <Link
-      to={navigation.to}
-      state={{ from: returnTo }}
-      className={className}
-    >
+    <ArchiveItemLink navigation={navigation} returnTo={returnTo} className={className}>
       {content}
-    </Link>
+    </ArchiveItemLink>
   );
 }
 
@@ -482,33 +469,15 @@ function StatusBadge({ label }) {
   );
 }
 
-function parseMonthParam(value) {
-  const match = /^(\d{4})-(\d{2})$/.exec(value);
-  if (!match) return getCurrentMonth();
-
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  if (month < 1 || month > 12) return getCurrentMonth();
-
-  return new Date(year, month - 1, 1);
+function parseMonthParam(value, currentMonth) {
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : currentMonth;
+  return parseIsoDate(month + "-01");
 }
 
-function getCurrentMonth() {
-  const today = new Date();
-  return new Date(today.getFullYear(), today.getMonth(), 1);
-}
-
-function parseDateParam(value, month) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value ?? "")) return "";
+function isValidDay(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = parseIsoDate(value);
-  if (
-    Number.isNaN(date.getTime()) ||
-    date.getFullYear() !== month.getFullYear() ||
-    date.getMonth() !== month.getMonth()
-  ) {
-    return "";
-  }
-  return value;
+  return !Number.isNaN(date.getTime()) && toIsoDate(date) === value;
 }
 
 function formatMonthParam(date) {

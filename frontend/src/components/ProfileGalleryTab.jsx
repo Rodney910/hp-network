@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, Download, X } from "lucide-react";
 import useDismissibleDetails from "../hooks/useDismissibleDetails";
-import { getFeedGallery, getGalleryPhotoDownloadUrl, getMemberProfile, getOfficialPhotoDownloadUrl } from "../services/api";
+import useDetail from "../hooks/useDetail";
+import { getFeedGallery, getInstagramGallery, hasInstagramGallery, getMemberProfile, getOfficialPhotoDownloadUrl } from "../services/api";
 import LoadingIndicator from "./LoadingIndicator";
-import AmebloPostViewer from "./AmebloPostViewer";
+import PostViewer from "./PostViewer";
 import "./profile-gallery.css";
 
 const japanMonth = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit" });
@@ -19,7 +20,8 @@ function formatDate(date, formatter) {
   return formatter.format(new Date(`${date}T00:00:00Z`));
 }
 
-function photoKey({ blog, entryId, index }) {
+function photoKey({ blog, entryId, index, shortcode }) {
+  if (shortcode) return "instagram/" + shortcode + "/" + index;
   return `${blog}/${entryId}/${index}`;
 }
 
@@ -100,10 +102,7 @@ function GalleryGrid({ photos, onOpen, naturalRatio = false }) {
         <li key={photo.key ?? photoKey(photo)}>
           <button type="button" className="gallery-thumbnail glass"
             aria-label={`Abrir foto ${photo.index + 1}${photo.title ? ` de ${photo.title}` : ""}`}
-            onClick={(event) => onOpen(event.currentTarget, {
-              ...photo,
-              downloadUrl: photo.downloadUrl ?? getGalleryPhotoDownloadUrl(photo),
-            })}>
+            onClick={(event) => onOpen(event.currentTarget, photo)}>
             <img src={photo.thumbnailUrl ?? photo.originalUrl} width={photo.width} height={photo.height} alt="" loading="lazy" />
           </button>
         </li>
@@ -112,7 +111,8 @@ function GalleryGrid({ photos, onOpen, naturalRatio = false }) {
   );
 }
 
-function AmebloPhotos({ groupId, author, month, onRestart, onOpen }) {
+function PublicationPhotos({ source, groupId, author, month, onRestart, onOpen }) {
+  const loadGallery = source === "instagram" ? getInstagramGallery : getFeedGallery;
   const [photos, setPhotos] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [next, setNext] = useState(null);
@@ -122,7 +122,7 @@ function AmebloPhotos({ groupId, author, month, onRestart, onOpen }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    getFeedGallery({ groupId, author, month, after: cursor }, controller.signal)
+    loadGallery({ groupId, author, month, after: cursor }, controller.signal)
       .then((page) => {
         if (controller.signal.aborted) return;
         setPhotos((previous) => {
@@ -141,7 +141,7 @@ function AmebloPhotos({ groupId, author, month, onRestart, onOpen }) {
         if (!controller.signal.aborted) setStatus(cursor && error.status === 400 ? "expired" : "error");
       });
     return () => controller.abort();
-  }, [groupId, author, month, cursor, attempt]);
+  }, [loadGallery, groupId, author, month, cursor, attempt]);
 
   useEffect(() => {
     if (status !== "ready" || !next || !marker.current) return;
@@ -172,9 +172,13 @@ function AmebloPhotos({ groupId, author, month, onRestart, onOpen }) {
           <GalleryGrid photos={dayPhotos} onOpen={onOpen} />
         </section>
       ))}
-      {status === "loading" && <LoadingIndicator label="Cargando fotos de Ameblo…" compact={photos.length > 0} />}
+      {status === "loading" && <LoadingIndicator
+        label={source === "instagram" ? "Cargando fotos de Instagram…" : "Cargando fotos de Ameblo…"}
+        compact={photos.length > 0} />}
       {status === "ready" && next && <div ref={marker} className="gallery-load-marker" aria-hidden="true" />}
-      {status === "ready" && !next && photos.length === 0 && <p className="feed-status glass">No hay fotos para este mes.</p>}
+      {status === "ready" && !next && photos.length === 0 && <p className="feed-status glass">
+        {source === "instagram" ? "No hay fotos de Instagram archivadas para este mes." : "No hay fotos para este mes."}
+      </p>}
       {status === "error" && <div className="feed-status glass" role="status">
         No se pudieron cargar las fotos. {" "}
         <button type="button" onClick={() => { setStatus("loading"); setAttempt((value) => value + 1); }}>Reintentar</button>
@@ -190,8 +194,8 @@ function AmebloPhotos({ groupId, author, month, onRestart, onOpen }) {
 function OfficialPhotoGrid({ photos, name, onOpen }) {
   if (!photos?.length) return <p className="feed-status glass">No hay fotos oficiales disponibles.</p>;
 
-  return <GalleryGrid naturalRatio onOpen={onOpen} photos={photos.map(({ url, width, height }, index) => ({
-    key: url, originalUrl: url, downloadUrl: getOfficialPhotoDownloadUrl(url), title: name, width, height, index,
+  return <GalleryGrid naturalRatio onOpen={onOpen} photos={photos.map(({ url, originalUrl, width, height }, index) => ({
+    key: url, originalUrl: url, downloadUrl: getOfficialPhotoDownloadUrl(originalUrl ?? url), title: name, width, height, index,
   }))} />;
 }
 
@@ -220,7 +224,13 @@ function GroupOfficialPhotos({ groupSlug, name, photos, loading, members, member
     return () => controller.abort();
   }, [groupSlug, members]);
 
-  const waitingForMembers = membersLoading || members?.some(({ slug }) => !Object.hasOwn(results, slug));
+  const galleries = members?.map(member => ({
+    ...member,
+    photos: Object.hasOwn(results, member.slug)
+      ? results[member.slug]
+      : getMemberProfile.peek(groupSlug, member.slug)?.photos,
+  }));
+  const waitingForMembers = membersLoading || galleries?.some(({ photos }) => photos === undefined);
   const hasMemberError = membersError || members?.some(({ slug }) => results[slug] === null);
 
   return (
@@ -228,12 +238,12 @@ function GroupOfficialPhotos({ groupSlug, name, photos, loading, members, member
       <section className="official-gallery-section">
         <h3>{name}</h3>
         {loading ? <LoadingIndicator label="Cargando fotos oficiales del grupo…" />
-          : <OfficialPhotoGrid photos={photos?.map((url) => ({ url }))} name={name} onOpen={onOpen} />}
+          : <OfficialPhotoGrid photos={photos} name={name} onOpen={onOpen} />}
       </section>
-      {members?.map(({ slug, nameEn, nameJa }) => results[slug]?.length > 0 && (
+      {galleries?.map(({ slug, nameEn, nameJa, photos }) => photos?.length > 0 && (
         <section className="official-gallery-section" key={slug}>
           <h3 lang={nameEn ? undefined : "ja"}>{nameEn || nameJa}</h3>
-          <OfficialPhotoGrid photos={results[slug]} name={nameEn || nameJa} onOpen={onOpen} />
+          <OfficialPhotoGrid photos={photos} name={nameEn || nameJa} onOpen={onOpen} />
         </section>
       ))}
       {waitingForMembers && <LoadingIndicator label="Cargando fotos oficiales de integrantes…" compact />}
@@ -243,6 +253,8 @@ function GroupOfficialPhotos({ groupSlug, name, photos, loading, members, member
 }
 
 export default function ProfileGalleryTab({ groupId, author, official }) {
+  const availability = useDetail(hasInstagramGallery, author ? groupId : null, author);
+  const showInstagram = !author || availability.data || availability.error;
   const latestMonth = japanMonth.format(new Date());
   const [month, setMonth] = useState(latestMonth);
   const [source, setSource] = useState("ameblo");
@@ -252,7 +264,7 @@ export default function ProfileGalleryTab({ groupId, author, official }) {
 
   function openPhoto(trigger, photo) {
     photoTrigger.current = trigger;
-    setSelected(photo);
+    setSelected(photo.shortcode ? { ...photo, originalUrl: photo.thumbnailUrl } : photo);
   }
 
   function closePhoto() {
@@ -263,17 +275,18 @@ export default function ProfileGalleryTab({ groupId, author, official }) {
   return (
     <section className="profile-gallery-tab" aria-label="Galería">
       <div className="gallery-toolbar">
-        {official && <div className="gallery-sources glass" role="group" aria-label="Fuente de las fotos">
+        {(official || showInstagram) && <div className="gallery-sources glass" role="group" aria-label="Fuente de las fotos">
           <button type="button" aria-pressed={source === "ameblo"} onClick={() => setSource("ameblo")}>Ameblo</button>
-          <button type="button" aria-pressed={source === "official"} onClick={() => setSource("official")}>Fotos oficiales</button>
+          {showInstagram && <button type="button" aria-pressed={source === "instagram"} onClick={() => setSource("instagram")}>Instagram</button>}
+          {official && <button type="button" aria-pressed={source === "official"} onClick={() => setSource("official")}>Fotos oficiales</button>}
         </div>}
-        {source === "ameblo" && <MonthFilter month={month} latestMonth={latestMonth} onChange={setMonth} />}
+        {source !== "official" && <MonthFilter month={month} latestMonth={latestMonth} onChange={setMonth} />}
       </div>
       {source === "official" && official && <GroupOfficialPhotos {...official} onOpen={openPhoto} />}
-      {source === "ameblo" && <AmebloPhotos key={JSON.stringify([groupId, author, month, revision])}
+      {source !== "official" && <PublicationPhotos key={JSON.stringify([source, groupId, author, month, revision])} source={source}
         groupId={groupId} author={author} month={month} onOpen={openPhoto} onRestart={() => setRevision((value) => value + 1)} />}
-      {selected && (selected.blog
-        ? <AmebloPostViewer reference={selected} onClose={closePhoto} />
+      {selected && (selected.blog || selected.shortcode
+        ? <PostViewer reference={selected} onClose={closePhoto} />
         : <PhotoViewer photo={selected} onClose={closePhoto} />)}
     </section>
   );

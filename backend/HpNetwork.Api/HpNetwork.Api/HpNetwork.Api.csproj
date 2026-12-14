@@ -7,10 +7,19 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="HpNetwork.Api.Tests" />
     <PackageReference Include="HtmlAgilityPack" Version="1.12.4" />
+    <PackageReference Include="HtmlSanitizer" Version="11.0.88" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.3" />
     <PackageReference Include="Microsoft.OpenApi" Version="2.7.5" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="10.1.3" />
   </ItemGroup>
+
+  <Target Name="IncludeFrontendInPublish" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <FrontendFiles Include="../../../frontend/dist/**/*" />
+      <ResolvedFileToPublish Include="@(FrontendFiles)" RelativePath="wwwroot/%(FrontendFiles.RecursiveDir)%(FrontendFiles.Filename)%(FrontendFiles.Extension)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
 </Project>

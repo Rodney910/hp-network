@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using HpNetwork.Api.Services;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -13,7 +13,6 @@ namespace HpNetwork.Api.Scraping.Clients;
 public sealed class HelloProjectClient
 {
     private const string ManifestCacheKey = "hello-project:manifest";
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> CacheLocks = new();
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly HttpClient _http;
@@ -156,13 +155,10 @@ public sealed class HelloProjectClient
         if (_cache.TryGetValue(cacheKey, out T? cached) && cached is not null)
             return cached;
 
-        var cacheLock = CacheLocks.GetOrAdd(cacheKey, static _ => new SemaphoreSlim(1, 1));
-        await cacheLock.WaitAsync(ct);
-
-        try
+        return await _cache.ShareAsync(cacheKey, ct, async () =>
         {
-            if (_cache.TryGetValue(cacheKey, out cached) && cached is not null)
-                return cached;
+            if (_cache.TryGetValue(cacheKey, out T? existing) && existing is not null)
+                return existing;
 
             using var response = await _http.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, ct);
             response.EnsureSuccessStatusCode();
@@ -177,10 +173,6 @@ public sealed class HelloProjectClient
             });
 
             return value;
-        }
-        finally
-        {
-            cacheLock.Release();
-        }
+        });
     }
 }

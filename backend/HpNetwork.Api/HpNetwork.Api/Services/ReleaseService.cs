@@ -18,6 +18,7 @@ public sealed class ReleaseService
             ["books"] = "book"
         };
 
+    private static readonly ArchiveOrder<HelloProjectReleaseItem> Order = new(item => item.Date, item => item.Id);
     private readonly HelloProjectClient _client;
     private readonly ReleaseScraper _detailScraper;
     private readonly IMemoryCache _cache;
@@ -36,61 +37,46 @@ public sealed class ReleaseService
         ReleaseSearchFilters filters,
         CancellationToken ct)
     {
-        filters.PageSize = Math.Clamp(filters.PageSize, 1, 100);
+        filters.PageSize = Math.Clamp(filters.PageSize, 1, ArchivePagination.MaxPageSize);
         var manifest = await _client.GetManifestAsync(ct);
         var newReleasesTask = _client.GetNewReleasesAsync(ct);
         var requiredCount = checked(filters.Page * filters.PageSize + 1);
 
-        if (filters.NewOnly)
-        {
-            var newOnlyItems = MapAndOrder(
-                (await newReleasesTask).Where(item => Matches(item, filters)),
-                filters.Sort);
-            var newOnlyOffset = (filters.Page - 1) * filters.PageSize;
+        var ascending = filters.Sort == ReleaseSort.Asc;
+        var genre = filters.Genre?.Trim();
+        if (genre is not null && GenreAliases.TryGetValue(genre, out var alias)) genre = alias;
+        var query = filters.Query?.Trim();
+        bool MatchesFilter(HelloProjectReleaseItem item) => Matches(item, filters, genre, query);
 
-            return new ReleaseSearchResponse
+        var collected = new List<HelloProjectReleaseItem>();
+        if (!filters.NewOnly)
+        {
+            var years = filters.Year.HasValue
+                ? manifest.ReleaseYears.Where(value => value == filters.Year.Value)
+                : ascending ? manifest.ReleaseYears.Order() : manifest.ReleaseYears.OrderDescending();
+
+            foreach (var year in years)
             {
-                NewReleases = newOnlyItems,
-                Items = newOnlyItems
-                    .Skip(newOnlyOffset)
-                    .Take(filters.PageSize)
-                    .ToList(),
-                Page = filters.Page,
-                PageSize = filters.PageSize,
-                HasNextPage = newOnlyItems.Count > newOnlyOffset + filters.PageSize,
-                AvailableYears = manifest.ReleaseYears.OrderDescending().ToArray()
-            };
+                var items = await _client.GetReleasesAsync(year, ct);
+                Order.Collect(collected, items, ascending, MatchesFilter, requiredCount);
+                if (filters.Year.HasValue || collected.Count >= requiredCount) break;
+            }
         }
 
-        var collected = new List<HelloProjectReleaseItem>(requiredCount);
-        var years = filters.Year.HasValue
-            ? manifest.ReleaseYears.Where(value => value == filters.Year.Value)
-            : filters.Sort == ReleaseSort.Desc
-                ? manifest.ReleaseYears.OrderDescending()
-                : manifest.ReleaseYears.Order();
-
-        foreach (var year in years)
-        {
-            var items = await _client.GetReleasesAsync(year, ct);
-            collected.AddRange(items.Where(item => Matches(item, filters)));
-
-            if (filters.Year.HasValue || collected.Count >= requiredCount)
-                break;
-        }
-
-        var materialized = MapAndOrder(collected, filters.Sort);
-        var newReleases = MapAndOrder(
-            (await newReleasesTask).Where(item => Matches(item, filters)),
-            filters.Sort);
+        // NewReleases is a complete section of the response, independent of page size.
+        var newReleases = Order.Ordered(await newReleasesTask, ascending).Where(MatchesFilter)
+            .Select(HelloProjectMapping.ToDto).ToList();
         var offset = (filters.Page - 1) * filters.PageSize;
-
+        var count = filters.NewOnly ? newReleases.Count : collected.Count;
         return new ReleaseSearchResponse
         {
             NewReleases = newReleases,
-            Items = materialized.Skip(offset).Take(filters.PageSize).ToList(),
+            Items = filters.NewOnly
+                ? newReleases.Skip(offset).Take(filters.PageSize).ToList()
+                : collected.Skip(offset).Take(filters.PageSize).Select(HelloProjectMapping.ToDto).ToList(),
             Page = filters.Page,
             PageSize = filters.PageSize,
-            HasNextPage = materialized.Count > offset + filters.PageSize,
+            HasNextPage = filters.Page < ArchivePagination.MaxPage && count >= requiredCount,
             AvailableYears = manifest.ReleaseYears.OrderDescending().ToArray()
         };
     }
@@ -103,17 +89,18 @@ public sealed class ReleaseService
         if (_cache.TryGetValue(cacheKey, out ReleaseDetailDto? cached) && cached is not null)
             return cached;
 
-        var detail = await _detailScraper.ScrapeReleaseDetailAsync(id, ct);
-        if (detail is null)
-            return null;
-
-        _cache.Set(cacheKey, detail, TimeSpan.FromMinutes(90));
-        return detail;
+        return await _cache.ShareAsync(cacheKey, ct, async () =>
+        {
+            if (_cache.TryGetValue(cacheKey, out ReleaseDetailDto? existing)) return existing;
+            var detail = await _detailScraper.ScrapeReleaseDetailAsync(id, ct);
+            if (detail is not null) _cache.Set(cacheKey, detail, TimeSpan.FromMinutes(90));
+            return detail;
+        });
     }
 
     private static bool Matches(
         HelloProjectReleaseItem item,
-        ReleaseSearchFilters filters)
+        ReleaseSearchFilters filters, string? genre, string? query)
     {
         if (filters.Year.HasValue && item.Date.Year != filters.Year.Value)
             return false;
@@ -130,15 +117,8 @@ public sealed class ReleaseService
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(filters.Genre))
-        {
-            var genre = filters.Genre.Trim();
-            if (GenreAliases.TryGetValue(genre, out var alias))
-                genre = alias;
-
-            if (!item.Category.Contains(genre, StringComparer.OrdinalIgnoreCase))
-                return false;
-        }
+        if (!string.IsNullOrEmpty(genre) && !item.Category.Contains(genre, StringComparer.OrdinalIgnoreCase))
+            return false;
 
         if (!string.IsNullOrWhiteSpace(filters.Artist) &&
             !item.ReleaseName.Contains(filters.Artist, StringComparison.OrdinalIgnoreCase))
@@ -146,9 +126,8 @@ public sealed class ReleaseService
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(filters.Query))
+        if (!string.IsNullOrEmpty(query))
         {
-            var query = filters.Query.Trim();
             if (!item.Title.Contains(query, StringComparison.OrdinalIgnoreCase) &&
                 !item.ReleaseName.Contains(query, StringComparison.OrdinalIgnoreCase) &&
                 !(item.CatalogNo?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
@@ -158,22 +137,5 @@ public sealed class ReleaseService
         }
 
         return true;
-    }
-
-    private static List<ReleaseItemDto> MapAndOrder(
-        IEnumerable<HelloProjectReleaseItem> items,
-        ReleaseSort sort)
-    {
-        var mapped = items.Select(HelloProjectMapping.ToDto);
-
-        return sort == ReleaseSort.Asc
-            ? mapped
-                .OrderBy(item => item.ReleaseDate)
-                .ThenBy(item => item.Id)
-                .ToList()
-            : mapped
-                .OrderByDescending(item => item.ReleaseDate)
-                .ThenByDescending(item => item.Id)
-                .ToList();
     }
 }

@@ -41,8 +41,9 @@ export default function Home() {
         <div className="section-head"><h2><span className="section-icon mint"><Activity className="icon" /></span>Radar</h2></div>
         {data && <InformationPanel data={data} />}
         {!data && !error && <LoadingIndicator label="Cargando actualidad…" />}
-        {!data && error && <div className="feed-status glass" role="status">
-          No se pudieron cargar las novedades. <button onClick={() => { setError(false); setAttempt(n => n + 1); }}>Reintentar</button>
+        {(error || data?.unavailable?.length > 0) && <div className="feed-status glass" role="status">
+          {error && "No se pudieron actualizar las novedades. "}
+          <button onClick={() => { setError(false); setAttempt(n => n + 1); }}>Reintentar</button>
         </div>}
       </aside>
     </div>

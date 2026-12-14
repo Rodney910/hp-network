@@ -1,34 +1,43 @@
+import ExternalLink from "./ExternalLink";
 import { useEffect, useRef } from "react";
-import { BookOpen, ChevronLeft, ChevronRight, Facebook, Globe2, Instagram, Music2, Youtube } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Link, NavLink } from "react-router-dom";
 import usePhotoCarousel from "../hooks/usePhotoCarousel";
 import LoadingIndicator from "./LoadingIndicator";
+import SocialIcon from "./SocialIcon";
 
-const socialPlatforms = {
-  youtube: { name: "YouTube", icon: Youtube },
-  x: { name: "X" },
-  twitter: { name: "X" },
-  instagram: { name: "Instagram", icon: Instagram },
-  tiktok: { name: "TikTok", icon: Music2 },
-  ameblo: { name: "Ameblo", icon: BookOpen },
-  facebook: { name: "Facebook", icon: Facebook },
-};
+const socialNames = new Map([
+  ["youtube", "YouTube"], ["x", "X"], ["twitter", "X"], ["instagram", "Instagram"],
+  ["tiktok", "TikTok"], ["ameblo", "Ameblo"], ["ameba", "Ameblo"], ["アメブロ", "Ameblo"],
+  ["facebook", "Facebook"],
+]);
 
 function hideBrokenImage({ currentTarget }) {
   currentTarget.hidden = true;
 }
 
-export function ProfilePhotos({ photos, name, loading }) {
+export function ProfileImage({ url, fallback, ...attributes }) {
+  function handleError({ currentTarget }) {
+    if (fallback && currentTarget.getAttribute("src") !== fallback) currentTarget.src = fallback;
+    else currentTarget.hidden = true;
+  }
+
+  return <img {...attributes} src={url || fallback} onError={handleError}
+    onLoad={({ currentTarget }) => { currentTarget.hidden = false; }} />;
+}
+
+export function ProfilePhotos({ photos, name, loading, fallback }) {
+  if (!photos.length && fallback) photos = [{ url: fallback }];
   const { index: photoIndex, showPhoto, trackProps } = usePhotoCarousel(photos.length);
 
   return (
     <div className="group-banner-photo">
-      {loading && <LoadingIndicator label="Cargando perfil…" compact />}
+      {loading && !photos.length && <LoadingIndicator label="Cargando perfil…" compact />}
       <div className="photo-carousel-track" {...trackProps}>
         {photos.map(({ url, width, height }, index) => (
-          <div className="photo-carousel-slide" key={url} aria-hidden={index !== photoIndex}>
-            <img src={url} alt={`${name} · foto ${index + 1}`} width={width} height={height}
-              draggable={false} onError={hideBrokenImage} />
+          <div className="photo-carousel-slide" key={index} aria-hidden={index !== photoIndex}>
+            <ProfileImage url={url} fallback={fallback} alt={`${name} · foto ${index + 1}`} width={width} height={height}
+              draggable={false} />
           </div>
         ))}
       </div>
@@ -54,13 +63,11 @@ export function ProfileSocialLinks({ links }) {
   return (
     <div className="group-banner-links">
       {links.map(({ platform, url }) => {
-        const social = socialPlatforms[platform] ?? { name: platform, icon: Globe2 };
-        const Icon = social.icon;
+        const name = socialNames.get(platform.toLowerCase()) ?? platform;
         return (
-          <a key={url} className="group-social" href={url} target="_blank" rel="noreferrer"
-            aria-label={social.name} title={social.name}>
-            {Icon ? <Icon size={17} aria-hidden="true" /> : <span aria-hidden="true">{social.name}</span>}
-          </a>
+          <ExternalLink key={url} className="group-social" href={url} aria-label={name} title={name}>
+            <SocialIcon platform={name} />
+          </ExternalLink>
         );
       })}
     </div>

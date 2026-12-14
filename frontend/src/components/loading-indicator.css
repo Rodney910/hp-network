@@ -13,12 +13,26 @@
 }
 
 .loading-indicator-logo {
+  --pulse-duration: 1.2s;
+  --pulse-start: .32s;
   display: block;
   width: 2.5rem;
   aspect-ratio: 10 / 11;
-  background: var(--loading-color-1);
-  mask: url("/images/haronavi.svg") center / contain no-repeat;
-  animation: loading-pulse 1s ease-in-out infinite, loading-palette 7s steps(1, end) infinite;
+  fill: var(--loading-color-1);
+}
+
+.loading-indicator-logo > g {
+  animation: loading-palette calc(7 * var(--pulse-duration)) linear infinite;
+  animation-delay: calc(var(--pulse-start) + var(--wave-delay, 0s));
+}
+
+.loading-inner-bars { --wave-delay: 90ms; }
+.loading-connectors { --wave-delay: 180ms; }
+.loading-outer-bars { --wave-delay: 270ms; }
+
+.loading-star path {
+  transform-origin: center;
+  animation: loading-pulse var(--pulse-duration) ease-in-out var(--pulse-start) infinite;
 }
 
 .loading-indicator--compact .loading-indicator-logo {
@@ -40,26 +54,27 @@
 }
 
 @keyframes loading-pulse {
-  0%, 100% { transform: scale(.94); opacity: .78; }
-  50% { transform: scale(1.12); opacity: 1; }
+  0%, 18%, 100% { transform: scale(1); }
+  7% { transform: scale(1.08); }
 }
 
+/* Each pulse changes the fill over 1% of the cycle, then holds it. */
 @keyframes loading-palette {
-  0% { background: var(--loading-color-1); }
-  14.2857% { background: var(--loading-color-2); }
-  28.5714% { background: var(--loading-color-3); }
-  42.8571% { background: var(--loading-color-4); }
-  57.1429% { background: var(--loading-color-5); }
-  71.4286% { background: var(--loading-color-6); }
-  85.7143% { background: var(--loading-color-7); }
+  0%, 86.7143%, 100% { fill: var(--loading-color-1); }
+  1%, 14.2857% { fill: var(--loading-color-2); }
+  15.2857%, 28.5714% { fill: var(--loading-color-3); }
+  29.5714%, 42.8571% { fill: var(--loading-color-4); }
+  43.8571%, 57.1429% { fill: var(--loading-color-5); }
+  58.1429%, 71.4286% { fill: var(--loading-color-6); }
+  72.4286%, 85.7143% { fill: var(--loading-color-7); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .loading-indicator-visual, .loading-indicator-logo {
+  .loading-indicator-visual, .loading-indicator-logo > g, .loading-star path {
     animation: none;
   }
 
   .loading-indicator-logo {
-    background: var(--group-color, var(--violet));
+    fill: var(--group-color, var(--violet));
   }
 }

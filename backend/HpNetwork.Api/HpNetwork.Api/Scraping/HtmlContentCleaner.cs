@@ -1,112 +1,88 @@
+using Ganss.Xss;
 using HtmlAgilityPack;
 
 namespace HpNetwork.Api.Scraping;
 
 internal static class HtmlContentCleaner
 {
-    private const string Origin = "https://helloproject.com";
-    private static readonly HashSet<string> GlobalAllowedAttributes =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            "class",
-            "id",
-            "title",
-            "role",
-            "aria-label",
-            "aria-hidden"
-        };
+    private static readonly Uri Origin = new("https://helloproject.com/");
+    private static readonly HtmlSanitizer Official = CreateOfficialSanitizer();
 
-    public static string CleanInnerHtml(HtmlNode node)
+    private static HtmlSanitizer CreateOfficialSanitizer()
     {
-        var clone = node.Clone();
-        CleanNode(clone);
-        return clone.InnerHtml.Trim();
+        var options = ArticleOptions();
+        options.AllowedTags.UnionWith([
+            "a", "abbr", "address", "article", "aside", "b", "blockquote", "br", "caption", "center",
+            "cite", "code", "dd", "del", "details", "div", "dl", "dt", "em", "figcaption", "figure",
+            "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "i", "img", "ins",
+            "label", "li", "main", "mark", "ol", "p", "picture", "pre", "q", "rp", "rt", "ruby",
+            "s", "section", "small", "span", "strong", "sub", "summary", "sup", "table", "tbody",
+            "td", "tfoot", "th", "thead", "time", "tr", "u", "ul", "wbr"
+        ]);
+        options.AllowedAttributes.UnionWith(["class", "id", "title", "role", "aria-label", "aria-hidden", "scope"]);
+        options.AllowedClasses.UnionWith([
+            "articleContent", "articleContent__buttonGroup", "articleContent__box", "ticketContainer__listItem",
+            "ToggleContainer", "ReleaseEdition", "ReleaseEdition__image", "ReleaseEdition__cover",
+            "ReleaseEdition__content", "ReleaseEdition__discs", "ReleaseEdition__headline", "TrackList",
+            "TrackList__head", "TrackListItem", "TrackListItem__duration", "TrackListItem__notes",
+            "Checkbox", "DisclosureControl"
+        ]);
+        return new HtmlSanitizer(options);
     }
 
-    public static string CleanOuterHtml(HtmlNode node)
+    internal static HtmlSanitizerOptions ArticleOptions()
     {
-        var clone = node.Clone();
-        CleanNode(clone);
-        return clone.OuterHtml.Trim();
+        var options = HtmlSanitizerOptions.Empty();
+        options.AllowedSchemes.UnionWith(["http", "https", "mailto", "tel"]);
+        options.UriAttributes.UnionWith(["href", "src"]);
+        options.AllowedAttributes.UnionWith([
+            "href", "target", "rel", "src", "alt", "width", "height", "loading", "colspan", "rowspan"
+        ]);
+        return options;
     }
 
-    private static void CleanNode(HtmlNode root)
-    {
-        var unsafeNodes = root.SelectNodes(
-            ".//base|.//button|.//embed|.//form|.//iframe|.//input|.//link|" +
-            ".//meta|.//noscript|.//object|.//script|.//select|.//style|" +
-            ".//template|.//textarea");
+    public static string CleanInnerHtml(HtmlNode node) => Clean(node, includeRoot: false);
+    public static string CleanOuterHtml(HtmlNode node) => Clean(node, includeRoot: true);
 
-        if (unsafeNodes is not null)
+    private static string Clean(HtmlNode node, bool includeRoot)
+    {
+        var root = node.Clone();
+        foreach (var element in root.DescendantsAndSelf())
         {
-            foreach (var unsafeNode in unsafeNodes)
-                unsafeNode.Remove();
+            if (element.NodeType != HtmlNodeType.Element) continue;
+
+            element.Attributes.Remove("target");
+            element.Attributes.Remove("rel");
+            if (element.Name != "a") element.Attributes.Remove("href");
+            if (element.Name != "img") element.Attributes.Remove("src");
+
+            if (element.Name == "a") NormalizeUrl(element, "href");
+            if (element.Name == "img") NormalizeUrl(element, "src");
         }
 
-        foreach (var node in root.DescendantsAndSelf())
-        {
-            foreach (var attribute in node.Attributes.ToList())
-            {
-                if (!IsAllowedAttribute(node, attribute.Name))
-                    node.Attributes.Remove(attribute);
-            }
-
-            NormalizeUrl(node, "href");
-            NormalizeUrl(node, "src");
-            NormalizeUrl(node, "poster");
-
-            if (node.Name.Equals("a", StringComparison.OrdinalIgnoreCase) &&
-                node.Attributes["href"] is not null &&
-                !node.Attributes["href"].Value.StartsWith('#'))
-            {
-                node.SetAttributeValue("target", "_blank");
-                node.SetAttributeValue("rel", "noopener noreferrer");
-            }
-        }
+        return Official.Sanitize(includeRoot ? root.OuterHtml : root.InnerHtml).Trim();
     }
 
-    private static bool IsAllowedAttribute(HtmlNode node, string attributeName)
+    private static void NormalizeUrl(HtmlNode element, string attribute)
     {
-        if (GlobalAllowedAttributes.Contains(attributeName))
-            return true;
+        var value = HtmlEntity.DeEntitize(element.GetAttributeValue(attribute, "")).Trim();
+        if (attribute == "href" && value.StartsWith('#')) return;
 
-        if (node.Name.Equals("a", StringComparison.OrdinalIgnoreCase))
-            return attributeName is "href" or "target" or "rel";
-
-        if (node.Name.Equals("img", StringComparison.OrdinalIgnoreCase))
+        if (value.Length == 0 || !Uri.TryCreate(Origin, value, out var url) ||
+            !IsAllowedScheme(attribute, url.Scheme))
         {
-            return attributeName is
-                "src" or "alt" or "width" or "height" or "loading" or "poster";
-        }
-
-        if (node.Name is "td" or "th")
-            return attributeName is "colspan" or "rowspan" or "scope";
-
-        return false;
-    }
-
-    private static void NormalizeUrl(HtmlNode node, string attributeName)
-    {
-        var attribute = node.Attributes[attributeName];
-        if (attribute is null || string.IsNullOrWhiteSpace(attribute.Value))
-            return;
-
-        var value = HtmlEntity.DeEntitize(attribute.Value).Trim();
-        if (value.StartsWith('#'))
-            return;
-
-        if (Uri.TryCreate(value, UriKind.Absolute, out var absolute))
-        {
-            var allowedScheme = attributeName == "href"
-                ? absolute.Scheme is "http" or "https" or "mailto" or "tel"
-                : absolute.Scheme is "http" or "https";
-
-            if (!allowedScheme)
-                node.Attributes.Remove(attribute);
-
+            element.Attributes.Remove(attribute);
             return;
         }
 
-        attribute.Value = $"{Origin}/{value.TrimStart('/')}";
+        element.SetAttributeValue(attribute, url.AbsoluteUri);
+        if (attribute == "href")
+        {
+            element.SetAttributeValue("target", "_blank");
+            element.SetAttributeValue("rel", "noopener noreferrer");
+        }
     }
+
+    private static bool IsAllowedScheme(string attribute, string scheme) =>
+        scheme is "http" or "https" || (attribute == "href" && scheme is "mailto" or "tel");
 }

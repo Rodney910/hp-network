@@ -2,20 +2,31 @@ using System.Text.RegularExpressions;
 using HpNetwork.Api.Dtos;
 using HpNetwork.Api.Scraping.Scrapers;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Caching.Memory;
+using Microsoft.AspNetCore.RateLimiting;
+using HpNetwork.Api.Services;
 
 namespace HpNetwork.Api.Controllers;
 
 [ApiController]
 [Route("api/profiles")]
 public sealed class ProfilesController(
-    GroupProfileScraper scraper,
-    IMemoryCache cache,
-    IHttpClientFactory clients,
+    ProfileCatalog catalog,
+    ProfileImages images,
     ILogger<ProfilesController> logger) : ControllerBase
 {
+    [HttpGet("images/{fileName}")]
+    public IActionResult Image(string fileName)
+    {
+        if (images.Find(fileName) is not { } image) return NotFound();
+        Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        Response.Headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+        return PhysicalFile(image.Path, image.Type);
+    }
+
     [HttpGet("photo")]
-    public async Task<IActionResult> DownloadPhoto(string url, CancellationToken ct)
+    [EnableRateLimiting(PhotoDownloadResult.Policy)]
+    public IActionResult DownloadPhoto(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var photo) || photo.Scheme != Uri.UriSchemeHttps ||
             photo.Host != "helloproject.com" || !photo.IsDefaultPort || photo.UserInfo.Length != 0 ||
@@ -23,20 +34,10 @@ public sealed class ProfilesController(
             !Regex.IsMatch(photo.AbsolutePath, @"^/upload/images/[a-z0-9_-]+\.(webp|jpe?g|png|avif)$", RegexOptions.IgnoreCase))
             return BadRequest("Invalid official photo URL.");
 
-        try
-        {
-            using var client = clients.CreateClient("GalleryPhotos");
-            using var response = await client.GetAsync(photo, ct);
-            var contentType = response.Content.Headers.ContentType?.MediaType;
-            if (response.IsSuccessStatusCode && contentType is "image/webp" or "image/jpeg" or "image/png" or "image/avif")
-                return File(await response.Content.ReadAsByteArrayAsync(ct), contentType, Path.GetFileName(photo.AbsolutePath));
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException)
-        {
-            logger.LogWarning(ex, "Could not download the official gallery photo {Photo}", photo.AbsolutePath);
-        }
-
-        return Problem(statusCode: StatusCodes.Status502BadGateway, title: "The official photo is unavailable.");
+        if (images.Version(photo.AbsoluteUri) is { } version && images.Find(version) is { } cached &&
+            cached.Type != "image/svg+xml")
+            return PhysicalFile(cached.Path, cached.Type, Path.GetFileName(photo.AbsolutePath));
+        return new PhotoDownloadResult(photo);
     }
 
     [HttpGet("groups")]
@@ -65,7 +66,8 @@ public sealed class ProfilesController(
 
         try
         {
-            return Ok(await ReadMembersAsync(group.ArtistId, group.Slug, ct));
+            var roster = await catalog.MembersAsync(group.ArtistId, group.Slug, ct);
+            return Ok(roster with { ImageVersions = images.Versions(roster.Members.Select(item => item.PhotoUrl)) });
         }
         catch (Exception exception) when (!ct.IsCancellationRequested &&
             exception is HttpRequestException or OperationCanceledException or InvalidDataException)
@@ -86,19 +88,17 @@ public sealed class ProfilesController(
 
         try
         {
-            var members = await ReadMembersAsync(group.ArtistId, group.Slug, ct);
-            var member = members?.Members.FirstOrDefault(member =>
+            var members = await catalog.MembersAsync(group.ArtistId, group.Slug, ct);
+            var member = members.Members.FirstOrDefault(member =>
                 member.Slug.Equals(memberSlug, StringComparison.OrdinalIgnoreCase));
             if (member is null)
                 return NotFound();
 
-            var profile = await cache.GetOrCreateAsync(
-                $"hello-project:member-profile:{group.Slug}:{member.Slug}", async entry =>
-                {
-                    entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6);
-                    return await scraper.ReadMemberAsync(group.ArtistId, group.Slug, member, ct);
-                });
-            return Ok(profile);
+            var profile = await catalog.MemberAsync(group.ArtistId, group.Slug, member, ct);
+            return Ok(profile with
+            {
+                ImageVersions = images.Versions(profile.Photos.Select(item => item.Url).Append(profile.PortraitUrl))
+            });
         }
         catch (Exception exception) when (!ct.IsCancellationRequested &&
             exception is HttpRequestException or OperationCanceledException or InvalidDataException)
@@ -110,22 +110,12 @@ public sealed class ProfilesController(
         }
     }
 
-    private Task<GroupMembersDto?> ReadMembersAsync(int artistId, string slug, CancellationToken ct) =>
-        cache.GetOrCreateAsync($"hello-project:group-members:{slug}", async entry =>
-        {
-            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6);
-            return await scraper.ReadMembersAsync(artistId, slug, ct);
-        });
-
     private async Task<GroupProfileDto?> ReadProfileAsync(int artistId, string slug, CancellationToken ct)
     {
         try
         {
-            return await cache.GetOrCreateAsync($"hello-project:group-profile:{slug}", async entry =>
-            {
-                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6);
-                return await scraper.ReadAsync(artistId, slug, ct);
-            });
+            var profile = await catalog.GroupAsync(artistId, slug, ct);
+            return profile with { ImageVersions = images.Versions(profile.PhotoUrls.Append(profile.LogoUrl)) };
         }
         catch (Exception exception) when (!ct.IsCancellationRequested &&
             exception is HttpRequestException or OperationCanceledException or InvalidDataException)

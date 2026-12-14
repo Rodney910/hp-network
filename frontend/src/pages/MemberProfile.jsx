@@ -98,7 +98,7 @@ function MemberProfileScreen({ group, memberSlug }) {
           {color?.name && <span className="member-color" lang="ja">{color.name}</span>}
           <ProfileSocialLinks links={profile?.socialLinks} />
         </div>
-        <ProfilePhotos photos={photos} name={name} loading={loading} />
+          <ProfilePhotos photos={photos} fallback={member?.photoUrl ?? profile?.portraitUrl} name={name} loading={loading} />
       </header>
 
       <div className="group-profile-columns">

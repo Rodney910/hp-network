@@ -22,6 +22,7 @@
 }
 
 .profile-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -36,12 +37,19 @@
 }
 
 .profile-card:hover,
-.profile-card:focus-visible {
+.profile-card:focus-within {
   border-color: var(--group-color);
   box-shadow: var(--panel-shadow), 0 0 18px 1px color-mix(in srgb, var(--group-color) 34%, transparent);
 }
 
-.profile-card:focus-visible {
+.profile-card-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 1.65rem;
+}
+
+.profile-card-link:focus-visible::after {
   outline: 2px solid var(--group-color);
   outline-offset: 2px;
 }
@@ -52,7 +60,7 @@
 
 .profile-card-photo {
   width: 100%;
-  aspect-ratio: 810 / 533;
+  aspect-ratio: 3 / 2;
   border-radius: 1.2rem;
   overflow: hidden;
   background: #ffffff60;
@@ -86,11 +94,29 @@
   font-size: clamp(1.25rem, 2.3vw, 1.5rem);
   line-height: 1.2;
   letter-spacing: -.035em;
+  transition: color 160ms ease, text-shadow 160ms ease;
 }
 
-.profile-card-copy em {
-  margin-top: .28rem;
-  font-size: .925rem;
+.profile-card:is(:hover, :focus-within) .profile-card-copy strong {
+  color: var(--group-color);
+  text-shadow: 0 0 12px color-mix(in srgb, var(--group-color) 28%, transparent);
+}
+
+.profile-card .group-banner-links {
+  margin-top: .35rem;
+  --group-edge: color-mix(in srgb, var(--group-color) 18%, transparent);
+}
+
+.profile-card .group-social {
+  position: relative;
+  width: 2rem;
+  height: 2rem;
+  color: var(--ink);
+}
+
+.profile-card .group-social:focus-visible {
+  outline: 2px solid var(--group-color);
+  outline-offset: 2px;
 }
 
 .profile-card-chevron {
@@ -105,7 +131,7 @@
   transition: color 160ms ease, border-color 160ms ease;
 }
 
-.profile-card:is(:hover, :focus-visible) .profile-card-chevron {
+.profile-card:is(:hover, :focus-within) .profile-card-chevron {
   border-color: color-mix(in srgb, var(--group-color) 65%, transparent);
   color: color-mix(in srgb, var(--group-color) 70%, var(--ink));
 }
@@ -119,6 +145,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .profile-card,
+  .profile-card-copy strong,
   .profile-card-chevron {
     transition: none;
   }

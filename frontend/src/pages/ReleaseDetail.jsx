@@ -1,3 +1,4 @@
+import ExternalLink from "../components/ExternalLink";
 import { useLocation, useParams } from "react-router-dom";
 import DetailHtml from "../components/DetailHtml";
 import {
@@ -8,19 +9,21 @@ import {
 import { GroupTagList } from "../components/GroupTag";
 import useDetail from "../hooks/useDetail";
 import { getReleaseDetail } from "../services/api";
+import { getNewsBackLabel } from "../utils/newsNavigation";
 
 function ReleaseDetail() {
   const { id } = useParams();
   const location = useLocation();
   const { data, loading, error } = useDetail(getReleaseDetail, id);
   const backTo = location.state?.from ?? "/releases";
+  const backLabel = getNewsBackLabel(backTo, "Volver a lanzamientos");
 
   if (loading) return <DetailLoading />;
   if (error || !data) {
     return (
       <DetailError
         backTo={backTo}
-        backLabel="Volver a lanzamientos"
+        backLabel={backLabel}
         message="No se pudo cargar el lanzamiento."
       />
     );
@@ -29,7 +32,7 @@ function ReleaseDetail() {
   return (
     <DetailPage
       backTo={backTo}
-      backLabel="Volver a lanzamientos"
+      backLabel={backLabel}
       sourceUrl={data.externalUrl}
     >
       <div className="release-detail">
@@ -85,17 +88,13 @@ function ReleaseGallery({ images = [], title }) {
           key={`${image.fullImageUrl}-${image.caption}-${index}`}
           className="min-inline"
         >
-          <a
-            href={image.fullImageUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
+          <ExternalLink href={image.fullImageUrl}>
             <img
               src={image.thumbnailUrl || image.fullImageUrl}
               alt={image.caption || title}
               className="gallery-image"
             />
-          </a>
+          </ExternalLink>
           {image.caption && (
             <figcaption className="gallery-caption">
               {image.caption}

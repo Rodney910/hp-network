@@ -1,43 +1,102 @@
 using System.Globalization;
 using System.Text.Json;
 using HpNetwork.Api.Dtos;
+using HpNetwork.Api.Scraping.Scrapers;
 using HpNetwork.Api.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace HpNetwork.Api.Controllers;
 
 [ApiController]
 [Route("api/feed")]
-public sealed class FeedController(BlogFeedService feed, InstagramFeedService instagram, IHttpClientFactory clients,
+public sealed class FeedController(BlogFeedService feed, FeedIndex index,
+    InstagramPublicFeed publicFeed, InstagramPhotos instagramPhotos,
     AmebloGalleryService gallery, ILogger<FeedController> logger) : ControllerBase
 {
+    private string InstagramImageUrl(string file) =>
+        $"{Request.Scheme}://{Request.Host}{Request.PathBase}/api/feed/instagram/images/{file}";
+
+    private string? InstagramVideoUrl(string? key) => key is null ? null :
+        $"{Request.Scheme}://{Request.Host}{Request.PathBase}/api/feed/instagram/videos/{key}";
+
     [HttpGet]
     public IActionResult Get([FromQuery] string? after, [FromQuery] string? source,
         [FromQuery] int? groupId, [FromQuery] string? author)
     {
-        var all = feed.Posts.Concat(instagram.Posts).ToArray();
-        var groupPosts = all.Where(post => groupId is null || post.GroupId == groupId).ToArray();
-        var filtered = groupPosts.Where(post =>
-            (source is null || post.Source == source) &&
-            (author is null || post.Author == author))
-            .OrderByDescending(post => post.Published)
-            .ThenBy(post => post.Url, StringComparer.Ordinal).ToArray();
-        var start = 0;
-        if (after is not null)
+        var page = index.Current.Read(after, source, groupId, author);
+        if (page is null) return BadRequest("Unknown feed cursor.");
+        var items = page.Items.Select(post =>
         {
-            var position = Array.FindIndex(filtered, post => post.Url == after);
-            if (position < 0) return BadRequest("Unknown feed cursor.");
-            start = position + 1;
-        }
-        var items = filtered.Skip(start).Take(12).ToArray();
+            if (post.Source != "Instagram" || post.PhotoUrls is not { Length: > 0 }) return post;
+            var photos = post.PhotoUrls.Select(InstagramImageUrl).ToArray();
+            return post with { Image = photos[0], PhotoUrls = photos,
+                VideoUrls = post.VideoUrls?.Select(InstagramVideoUrl).ToArray() };
+        }).ToArray();
+        var includesAmeblo = source is null or "Ameblo";
+        var unavailable = (includesAmeblo && feed.IsUnavailable(groupId)) ||
+            (source == "Instagram" && publicFeed.IsUnavailable(groupId));
         return Ok(new {
             items,
-            syncing = feed.Syncing || !feed.Ready,
-            next = start + items.Length < filtered.Length ? items[^1].Url : null,
-            sources = groupPosts.Select(post => post.Source).Distinct().Order(),
-            groups = all.Select(post => post.GroupId).Distinct().Order(),
-            authors = groupPosts.Select(post => post.Author).OfType<string>().Distinct().Order()
+            unavailable,
+            syncing = (includesAmeblo && (feed.Syncing || (!feed.Ready && !unavailable))) ||
+                (source == "Instagram" && publicFeed.Syncing && items.Length == 0),
+            next = page.Next, sources = page.Sources, groups = page.Groups, authors = page.Authors
         });
+    }
+
+    [HttpGet("posts/instagram/{shortcode}")]
+    public IActionResult GetInstagramPost(string shortcode)
+    {
+        var post = publicFeed.Current.ByCode.GetValueOrDefault(shortcode);
+        if (post is null) return NotFound();
+        return Ok(new
+        {
+            post.Id, post.Shortcode, post.GroupId, post.Author, post.Username, post.Published, post.Caption,
+            url = $"https://www.instagram.com/p/{post.Shortcode}/",
+            photos = post.Media.Select((m, index) => new { index, previewUrl = InstagramImageUrl(m.FileName),
+                originalUrl = m.Video ? InstagramImageUrl(m.FileName) :
+                    $"{Request.Scheme}://{Request.Host}{Request.PathBase}/api/feed/instagram/photos/{post.Shortcode}/{index}/{m.FileName}",
+                m.Video,
+                videoUrl = m.Video ? InstagramVideoUrl($"{post.Shortcode}/{index}") : null })
+        });
+    }
+
+    [HttpGet("instagram/photos/{shortcode}/{index:int}/{preview}")]
+    public async Task<IActionResult> InstagramPhoto(string shortcode, int index, string preview, CancellationToken ct)
+    {
+        var post = publicFeed.Current.ByCode.GetValueOrDefault(shortcode);
+        if (post is null || index < 0 || index >= post.Media.Length || post.Media[index].FileName != preview)
+            return NotFound();
+        var file = await instagramPhotos.ResolveAsync(post, index, ct);
+        if (file == preview && post.Media[index].PendingUrl is not null)
+            await publicFeed.EnsurePreviewAsync(post.Media[index], ct);
+        if (publicFeed.Find(file) is not { } image) return NotFound();
+        Response.Headers.CacheControl = file == preview ? "no-store" : "public, max-age=31536000, immutable";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return PhysicalFile(image.Path, image.Type);
+    }
+
+    [HttpGet("instagram/videos/{shortcode}/{index:int}")]
+    [EnableRateLimiting(PhotoDownloadResult.Policy)]
+    public async Task<IActionResult> InstagramVideo(string shortcode, int index,
+        [FromServices] InstagramVideos videos, CancellationToken ct)
+    {
+        var path = await videos.GetAsync(shortcode, index, ct);
+        if (path is null) return NotFound();
+        Response.Headers.CacheControl = "public, max-age=86400";
+        return PhysicalFile(path, "video/mp4", enableRangeProcessing: true);
+    }
+
+    [HttpGet("instagram/images/{file}")]
+    public async Task<IActionResult> InstagramImage(string file, CancellationToken ct)
+    {
+        if (publicFeed.Current.Pending.TryGetValue(file, out var media))
+            await publicFeed.EnsurePreviewAsync(media, ct);
+        if (publicFeed.Find(file) is not { } image) return NotFound();
+        Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return PhysicalFile(image.Path, image.Type);
     }
 
     [HttpGet("posts/ameblo/{blog}/{entryId}")]
@@ -54,6 +113,22 @@ public sealed class FeedController(BlogFeedService feed, InstagramFeedService in
             logger.LogWarning(ex, "Could not read Ameblo post {Blog}/{EntryId}", blog, entryId);
             return Problem(statusCode: StatusCodes.Status502BadGateway, title: "The Ameblo post is unavailable.");
         }
+    }
+
+    [HttpGet("gallery/instagram/available")]
+    public IActionResult InstagramGalleryAvailable(int groupId, string author) =>
+        Ok(publicFeed.HasGallery(groupId, author));
+
+    [HttpGet("gallery/instagram")]
+    public IActionResult GetInstagramGallery(int groupId, string month, string? author, DateOnly? after)
+    {
+        if (!GroupProfileScraper.Groups.Any(g => g.ArtistId == groupId)) return BadRequest("Unknown gallery group.");
+        if (string.IsNullOrEmpty(month) || month.Length != 7 || !DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) || date.Year < 2 || date > AmebloGalleryService.CurrentMonth)
+            return BadRequest("Invalid gallery month.");
+        if (after is { } day && (day.Year != date.Year || day.Month != date.Month))
+            return BadRequest("Invalid gallery cursor.");
+        return Ok(InstagramGallery.Read(publicFeed.Posts, groupId, author, date, after, InstagramImageUrl));
     }
 
     [HttpGet("gallery")]
@@ -79,12 +154,13 @@ public sealed class FeedController(BlogFeedService feed, InstagramFeedService in
     }
 
     [HttpGet("gallery/photo")]
+    [EnableRateLimiting(PhotoDownloadResult.Policy)]
     public async Task<IActionResult> DownloadGalleryPhoto(string blog, string entryId, int index, CancellationToken ct)
     {
         try
         {
             var url = await gallery.ReadPhotoAsync(blog, entryId, index, ct);
-            return url is null ? NotFound() : await DownloadPhotoAsync(url, ct);
+            return url is null ? NotFound() : new PhotoDownloadResult(new Uri(url));
         }
         catch (Exception ex) when (!ct.IsCancellationRequested &&
             ex is HttpRequestException or OperationCanceledException or InvalidDataException or JsonException)
@@ -94,33 +170,27 @@ public sealed class FeedController(BlogFeedService feed, InstagramFeedService in
     }
 
     [HttpGet("photo")]
+    [EnableRateLimiting(PhotoDownloadResult.Policy)]
     public async Task<IActionResult> DownloadPhoto([FromQuery] string postUrl, [FromQuery] int index, CancellationToken ct)
     {
-        var photos = feed.Posts.FirstOrDefault(post => post.Url == postUrl)?.PhotoUrls;
+        if (postUrl.StartsWith("https://www.instagram.com/p/", StringComparison.Ordinal))
+        {
+            const string prefix = "https://www.instagram.com/p/";
+            if (!postUrl.EndsWith('/') || postUrl.Length <= prefix.Length) return NotFound();
+            var post = publicFeed.Current.ByCode.GetValueOrDefault(postUrl[prefix.Length..^1]);
+            if (post is null || index < 0 || index >= post.Media.Length) return NotFound();
+            var file = await instagramPhotos.ResolveAsync(post, index, ct);
+            if (file == post.Media[index].FileName && post.Media[index].PendingUrl is not null)
+                await publicFeed.EnsurePreviewAsync(post.Media[index], ct);
+            if (publicFeed.Find(file) is not { } image) return NotFound();
+            Response.Headers.CacheControl = "no-store";
+            return PhysicalFile(image.Path, image.Type, $"{post.Shortcode}-{index + 1}{Path.GetExtension(image.Path)}");
+        }
+        var photos = feed.Find(postUrl)?.PhotoUrls;
         if (photos is null || index < 0 || index >= photos.Length ||
             BlogFeedService.ReadOriginalPhotoUrl(photos[index]) is not { } url)
             return NotFound();
 
-        return await DownloadPhotoAsync(url, ct);
-    }
-
-    private async Task<IActionResult> DownloadPhotoAsync(string url, CancellationToken ct)
-    {
-        try
-        {
-            using var client = clients.CreateClient("GalleryPhotos");
-            using var response = await client.GetAsync(url, ct);
-            if (!response.IsSuccessStatusCode ||
-                response.Content.Headers.ContentType?.MediaType is not ("image/jpeg" or "image/jpg"))
-                return Problem(statusCode: StatusCodes.Status502BadGateway, title: "Ameblo photo is unavailable.");
-
-            var jpeg = await response.Content.ReadAsByteArrayAsync(ct);
-            return File(jpeg, "image/jpeg", Path.GetFileName(new Uri(url).AbsolutePath));
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested &&
-            ex is HttpRequestException or OperationCanceledException)
-        {
-            return Problem(statusCode: StatusCodes.Status502BadGateway, title: "Ameblo photo is unavailable.");
-        }
+        return new PhotoDownloadResult(new Uri(url));
     }
 }

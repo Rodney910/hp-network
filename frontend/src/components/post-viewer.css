@@ -156,6 +156,11 @@ html:has(.post-viewer[open]) {
   overflow-wrap: anywhere;
 }
 
+.post-viewer-caption {
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+
 .post-viewer-body :where(table, img, pre) {
   max-width: 100%;
 }

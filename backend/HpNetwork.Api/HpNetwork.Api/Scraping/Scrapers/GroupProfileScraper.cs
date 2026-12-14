@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using HpNetwork.Api.Dtos;
 using HtmlAgilityPack;
@@ -7,6 +8,8 @@ namespace HpNetwork.Api.Scraping.Scrapers;
 
 public sealed class GroupProfileScraper(HttpClient http)
 {
+    // One scraper per ProfileCatalog scope. The synchronization scope lasts one pass.
+    private readonly ConcurrentDictionary<string, Lazy<Task<(Uri Url, HtmlNode Root)>>> pages = new();
     internal static IReadOnlyList<(int ArtistId, string Slug)> Groups { get; } =
     [
         (3, "morningmusume"),
@@ -176,6 +179,12 @@ public sealed class GroupProfileScraper(HttpClient http)
         int.TryParse(image.GetAttributeValue(attribute, ""), out var size) && size > 0 ? size : null;
 
     private async Task<(Uri Url, HtmlNode Root)> ReadGroupPageAsync(string slug, CancellationToken ct)
+    {
+        var page = pages.GetOrAdd(slug, key => new(() => DownloadPageAsync(key, ct)));
+        return await page.Value.WaitAsync(ct);
+    }
+
+    private async Task<(Uri Url, HtmlNode Root)> DownloadPageAsync(string slug, CancellationToken ct)
     {
         var pageUrl = new Uri(http.BaseAddress!, $"/{slug}/");
         var document = new HtmlDocument();

@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 import { getScheduleCategorySections, scheduleTypeLabels } from "../config/scheduleFilters.config";
 
 export function ScheduleCalendar({
+  today,
   month,
   selectedDate,
   onPrevious,
@@ -18,7 +19,6 @@ export function ScheduleCalendar({
   onSelectDate,
 }) {
   const cells = useMemo(() => buildMonthCells(month), [month]);
-  const today = toIsoDate(new Date());
 
   return (
     <section className="calendar-panel">
@@ -72,6 +72,7 @@ export function ScheduleCalendar({
               key={isoDate}
               onClick={() => onSelectDate(selected ? "" : isoDate)}
               aria-pressed={selected}
+              aria-current={isToday ? "date" : undefined}
               className={` calendar-day ${
                 selected
                   ? "day-selected"

@@ -1,3 +1,4 @@
+import ExternalLink from "../components/ExternalLink";
 import { CalendarPlus } from "lucide-react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import DetailHtml from "../components/DetailHtml";
@@ -100,15 +101,10 @@ function CalendarActions({ item }) {
   return (
     <div className="calendar-actions">
       {item.googleCalendarUrl && (
-        <a
-          href={item.googleCalendarUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="calendar-action"
-        >
+        <ExternalLink href={item.googleCalendarUrl} className="calendar-action">
           <CalendarPlus aria-hidden="true" className="icon-small" />
           Añadir a Google Calendar
-        </a>
+        </ExternalLink>
       )}
       {item.iCalendarUrl && (
         <a

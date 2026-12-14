@@ -34,6 +34,10 @@ function Item({ item, navigate }) {
 export default function InformationPanel({ data }) {
   return sections.map(({ key, label, archiveLabel, icon: Icon, navigate }) => <section className="news glass" key={key}>
     <header><h3><Icon className="icon" />{label}</h3><Link to={"/" + key} aria-label={archiveLabel}>Ver todo <ArrowRight size={13} /></Link></header>
-    {data[key]?.length ? data[key].map(item => <Item key={item.id} item={item} navigate={navigate} />) : <p>Aún no hay novedades en esta sección.</p>}
+    {data.unavailable?.includes(key)
+      ? <p role="status">Esta sección no está disponible por el momento.</p>
+      : data[key]?.length
+        ? data[key].map(item => <Item key={item.id} item={item} navigate={navigate} />)
+        : <p>Aún no hay novedades en esta sección.</p>}
   </section>);
 }

@@ -8,19 +8,21 @@ import {
 import { GroupTagList } from "../components/GroupTag";
 import useDetail from "../hooks/useDetail";
 import { getNewsDetail } from "../services/api";
+import { getNewsBackLabel } from "../utils/newsNavigation";
 
 function NewsDetail() {
   const { id } = useParams();
   const location = useLocation();
   const { data, loading, error } = useDetail(getNewsDetail, id);
   const backTo = location.state?.from ?? "/news";
+  const backLabel = getNewsBackLabel(backTo, "Volver a noticias");
 
   if (loading) return <DetailLoading />;
   if (error || !data) {
     return (
       <DetailError
         backTo={backTo}
-        backLabel="Volver a noticias"
+        backLabel={backLabel}
         message="No se pudo cargar la noticia."
       />
     );
@@ -29,7 +31,7 @@ function NewsDetail() {
   return (
     <DetailPage
       backTo={backTo}
-      backLabel="Volver a noticias"
+      backLabel={backLabel}
       sourceUrl={data.externalUrl}
     >
       <header className="detail-header">

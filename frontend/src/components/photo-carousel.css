@@ -1,5 +1,7 @@
 .photo-carousel-track {
   display: flex;
+  /* Keep neighboring images out of view when scrolling snaps to a device pixel. */
+  column-gap: 2px;
   width: 100%;
   height: 100%;
   overflow: auto hidden;
@@ -21,8 +23,19 @@
   scroll-snap-type: none;
 }
 
+.photo-carousel-slide .instagram-player {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #17131e;
+  object-fit: contain;
+  cursor: auto;
+}
+
 .photo-carousel-slide {
   flex: 0 0 100%;
   min-width: 0;
+  overflow: clip;
   scroll-snap-align: start;
 }

@@ -24,7 +24,6 @@ export function getScheduleNavigation(item) {
     return {
       type: "external",
       href: item.url,
-      opensInNewTab: Boolean(item.opensInNewTab),
     };
   }
 

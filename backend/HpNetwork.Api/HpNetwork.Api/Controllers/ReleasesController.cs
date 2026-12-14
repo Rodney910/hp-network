@@ -32,11 +32,8 @@ public class ReleaseController : ControllerBase
         [FromQuery] int sort = 1,
         CancellationToken ct = default)
     {
-        if (page < 1)
-            return BadRequest("Page must be >= 1");
-
-        if (pageSize is < 1 or > 100)
-            return BadRequest("PageSize must be between 1 and 100");
+        if (ArchivePagination.Validate(page, pageSize) is { } error)
+            return BadRequest(error);
 
         var filters = new ReleaseSearchFilters
         {

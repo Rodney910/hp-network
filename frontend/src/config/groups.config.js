@@ -9,7 +9,6 @@ export const groups = [
 
     color: "#E60026",
     desc: "モーニング娘。'26",
-    tagline: "Las integrantes cambian. El espíritu permanece.",
   },
   {
     name: "ANGERME",
@@ -21,7 +20,6 @@ export const groups = [
 
     color: "#1764D9",
     desc: "アンジュルム",
-    tagline: "Corazones de ángel, lágrimas compartidas.",
   },
   {
     name: "Juice=Juice",
@@ -33,7 +31,6 @@ export const groups = [
 
     color: "#8031B5",
     desc: "Juice=Juice",
-    tagline: "Siempre frescas, cada una con su propio sabor.",
   },
   {
     name: "Tsubaki Factory",
@@ -45,7 +42,6 @@ export const groups = [
 
     color: "#EF92B1",
     desc: "つばきファクトリー",
-    tagline: "Belleza y fuerza que perduran.",
   },
   {
     name: "BEYOOOOONDS",
@@ -57,7 +53,6 @@ export const groups = [
 
     color: "#07913B",
     desc: "BEYOOOOONDS",
-    tagline: "Más allá de los límites, hacia el futuro.",
   },
   {
     name: "OCHA NORMA",
@@ -69,7 +64,6 @@ export const groups = [
 
     color: "#FF8C00",
     desc: "OCHA NORMA",
-    tagline: "Un nuevo estándar para una nueva generación.",
   },
   {
     name: "Rosy Chronicle",
@@ -81,7 +75,6 @@ export const groups = [
 
     color: "#FFC500",
     desc: "ロージークロニクル",
-    tagline: "Una historia de rosas, página a página.",
   },
 ];
 

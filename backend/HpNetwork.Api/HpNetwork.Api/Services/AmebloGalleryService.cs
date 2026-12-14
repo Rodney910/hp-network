@@ -113,15 +113,15 @@ public sealed class AmebloGalleryService(BlogFeedService feed, IHttpClientFactor
     private async Task<BlogPost?> ReadPostAsync(HttpClient client, string blog, string id, int groupId, CancellationToken ct)
     {
         var url = $"https://ameblo.jp/{blog}/entry-{id}.html";
-        var cachedPost = feed.Posts.FirstOrDefault(post => post.Url == url && post.PhotoUrls is not null);
-        if (cachedPost is not null) return cachedPost;
+        var cachedPost = feed.Find(url);
+        if (cachedPost?.PhotoUrls is not null) return cachedPost;
 
-        return await cache.GetOrCreateAsync<BlogPost?>($"ameblo:gallery:post:{blog}:{id}", async entry =>
+        return await cache.GetSharedAsync<BlogPost?>($"ameblo:gallery:post:{blog}:{id}", ct, async entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = CacheDuration;
             try
             {
-                return await BlogFeedService.ReadArticleAsync(client, new BlogPost(url, "", null, null, "", null, groupId), ct);
+                return await feed.ReadArticleAsync(client, new BlogPost(url, "", null, null, "", null, groupId), ct);
             }
             catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
             {
@@ -133,7 +133,7 @@ public sealed class AmebloGalleryService(BlogFeedService feed, IHttpClientFactor
     private async Task<ArchiveBatch> ReadArchiveAsync(HttpClient client, string blog, DateOnly month, CancellationToken ct)
     {
         var key = month.ToString("yyyyMM", CultureInfo.InvariantCulture);
-        return (await cache.GetOrCreateAsync($"ameblo:gallery:month:{blog}:{key}", async entry =>
+        return (await cache.GetSharedAsync($"ameblo:gallery:month:{blog}:{key}", ct, async entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10);
             var html = await client.GetStringAsync($"https://ameblo.jp/{blog}/imagelist-{key}.html", ct);
@@ -153,7 +153,7 @@ public sealed class AmebloGalleryService(BlogFeedService feed, IHttpClientFactor
     {
         while (position.Entries.Count == 0 && position.Next is { } url)
         {
-            var batch = (await cache.GetOrCreateAsync($"ameblo:gallery:batch:{url}", async entry =>
+            var batch = (await cache.GetSharedAsync($"ameblo:gallery:batch:{url}", ct, async entry =>
             {
                 entry.AbsoluteExpirationRelativeToNow = CacheDuration;
                 using var json = JsonDocument.Parse(await client.GetStringAsync(url, ct));

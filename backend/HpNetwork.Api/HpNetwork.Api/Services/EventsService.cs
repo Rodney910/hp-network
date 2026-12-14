@@ -63,11 +63,12 @@ public sealed class EventsService
         if (_cache.TryGetValue(cacheKey, out EventDetailDto? cached) && cached is not null)
             return cached;
 
-        var detail = await _detailScraper.ScrapeEventDetailAsync(id, ct);
-        if (detail is null)
-            return null;
-
-        _cache.Set(cacheKey, detail, TimeSpan.FromMinutes(90));
-        return detail;
+        return await _cache.ShareAsync(cacheKey, ct, async () =>
+        {
+            if (_cache.TryGetValue(cacheKey, out EventDetailDto? existing)) return existing;
+            var detail = await _detailScraper.ScrapeEventDetailAsync(id, ct);
+            if (detail is not null) _cache.Set(cacheKey, detail, TimeSpan.FromMinutes(90));
+            return detail;
+        });
     }
 }

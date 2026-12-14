@@ -1,5 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+// Measure from the first slide to include the gap without rounding each slide's width.
+function slideOffset(track, index) {
+  const slide = track.children[index];
+  if (!slide || index === 0) return 0;
+  return slide.getBoundingClientRect().left - track.firstElementChild.getBoundingClientRect().left;
+}
+
+function nearestSlide(track) {
+  const step = slideOffset(track, 1);
+  return step > 0 ? Math.round(track.scrollLeft / step) : 0;
+}
+
 export default function usePhotoCarousel(photoCount, initialIndex = 0) {
   const trackRef = useRef(null);
   const drag = useRef(null);
@@ -12,12 +24,14 @@ export default function usePhotoCarousel(photoCount, initialIndex = 0) {
   useLayoutEffect(() => {
     const track = trackRef.current;
     if (!track || initialIndex === 0) return;
-    const position = () => { track.scrollLeft = initialIndex * track.clientWidth; };
-    if (track.clientWidth > 0) {
-      position();
+    const offset = slideOffset(track, initialIndex);
+    if (offset > 0) {
+      track.scrollLeft = offset;
       return;
     }
-    const frame = window.requestAnimationFrame(position);
+    const frame = window.requestAnimationFrame(() => {
+      track.scrollLeft = slideOffset(track, initialIndex);
+    });
     return () => window.cancelAnimationFrame(frame);
   }, [initialIndex]);
 
@@ -28,11 +42,11 @@ export default function usePhotoCarousel(photoCount, initialIndex = 0) {
     delete track.dataset.dragging;
 
     const start = track.scrollLeft;
-    const distance = nextIndex * track.clientWidth - start;
+    const distance = slideOffset(track, nextIndex) - start;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     function finish() {
-      track.scrollLeft = nextIndex * track.clientWidth;
+      track.scrollLeft = slideOffset(track, nextIndex);
       delete track.dataset.settling;
     }
 
@@ -59,14 +73,17 @@ export default function usePhotoCarousel(photoCount, initialIndex = 0) {
   }
 
   function startDrag(event) {
-    if (photoCount <= 1 || event.button !== 0) return;
+    if (photoCount <= 1 || event.button !== 0 || event.target.closest("video, iframe")) return;
     const track = event.currentTarget;
     suppressClick.current = false;
     window.cancelAnimationFrame(animationFrame.current);
     delete track.dataset.settling;
     if (event.pointerType !== "mouse") return;
 
-    drag.current = { pointerId: event.pointerId, x: event.clientX, left: track.scrollLeft, moved: false };
+    drag.current = {
+      pointerId: event.pointerId, x: event.clientX, left: track.scrollLeft,
+      index: nearestSlide(track), moved: false,
+    };
   }
 
   function moveDrag(event) {
@@ -93,18 +110,13 @@ export default function usePhotoCarousel(photoCount, initialIndex = 0) {
     if (start?.pointerId !== event.pointerId) return;
     drag.current = null;
     if (!start.moved) return;
-    const track = event.currentTarget;
     const distance = start.x - event.clientX;
-    const initialIndex = Math.round(start.left / track.clientWidth);
     const offset = event.type === "pointerup" && Math.abs(distance) >= 36 ? Math.sign(distance) : 0;
-    showPhoto(Math.max(0, Math.min(photoCount - 1, initialIndex + offset)));
+    showPhoto(Math.max(0, Math.min(photoCount - 1, start.index + offset)));
   }
 
   function updateIndex({ currentTarget: track }) {
-    if (track.clientWidth > 0) {
-      const nearest = Math.round(track.scrollLeft / track.clientWidth);
-      setIndex(Math.max(0, Math.min(photoCount - 1, nearest)));
-    }
+    setIndex(Math.max(0, Math.min(photoCount - 1, nearestSlide(track))));
   }
 
   const trackProps = {

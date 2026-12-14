@@ -14,6 +14,7 @@
 }
 
 .member-banner .group-banner-photo {
+  aspect-ratio: 810 / 533;
   background: transparent;
 }
 

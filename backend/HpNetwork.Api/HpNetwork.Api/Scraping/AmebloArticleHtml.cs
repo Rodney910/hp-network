@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using Ganss.Xss;
 using HtmlAgilityPack;
 
 namespace HpNetwork.Api.Scraping;
@@ -31,11 +32,26 @@ internal static class AmebloArticleHtml
 
     private sealed record Media(string Platform, string Url, string Player, string? Thumbnail);
 
+    private static readonly HtmlSanitizer Sanitizer = CreateSanitizer();
+
+    private static HtmlSanitizer CreateSanitizer()
+    {
+        var options = HtmlContentCleaner.ArticleOptions();
+        options.AllowedTags.UnionWith(Elements);
+        options.AllowedCssProperties.UnionWith(StyleProperties);
+        options.AllowedAttributes.UnionWith([
+            "style", "color", "size", "face", "referrerpolicy", "data-photo-index",
+            "data-ameblo-media", "data-url", "data-player", "data-thumbnail", "data-title"
+        ]);
+        options.UriAttributes.UnionWith(["data-url", "data-player", "data-thumbnail"]);
+        return new HtmlSanitizer(options);
+    }
+
     public static string Clean(HtmlNode body, Uri origin, Func<HtmlNode, (int Index, string Original)?> findPhoto)
     {
         var html = new StringBuilder();
         foreach (var child in body.ChildNodes) Write(child, html, origin, findPhoto, 0);
-        return html.ToString().Trim();
+        return Sanitizer.Sanitize(html.ToString()).Trim();
     }
 
     private static void Write(HtmlNode node, StringBuilder html, Uri origin,

@@ -1,12 +1,13 @@
+import ExternalLink from "./ExternalLink";
 import { useState } from "react";
-import { ArrowUpRight, Instagram, Play } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
+import SocialIcon from "./SocialIcon";
 
 export default function AmebloMediaPreview({ platform, url, player, thumbnail, title }) {
   const [expanded, setExpanded] = useState(false);
   const [thumbnailFailed, setThumbnailFailed] = useState(false);
   const youtube = platform === "youtube";
   const service = youtube ? "YouTube" : "Instagram";
-  const Icon = youtube ? Play : Instagram;
 
   return (
     <span className="post-media-preview" lang="es">
@@ -26,16 +27,16 @@ export default function AmebloMediaPreview({ platform, url, player, thumbnail, t
               onError={() => setThumbnailFailed(true)} />
           )}
           <span className="post-media-trigger-label">
-            <Icon size={17} aria-hidden="true" />
+            <SocialIcon platform={platform} />
             {youtube ? "Reproducir video" : "Mostrar publicación"}
           </span>
         </button>
       )}
       <span className="post-media-caption">
         {title && <strong lang="ja">{title}</strong>}
-        <a href={url} target="_blank" rel="noopener noreferrer">
+        <ExternalLink href={url}>
           Ver en {service} <ArrowUpRight size={14} aria-hidden="true" />
-        </a>
+        </ExternalLink>
       </span>
     </span>
   );

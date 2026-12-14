@@ -8,7 +8,10 @@ public sealed record GroupProfileDto(
     string LogoUrl,
     IReadOnlyList<string> PhotoUrls,
     IReadOnlyList<GroupSocialLinkDto> SocialLinks,
-    string SourceUrl);
+    string SourceUrl)
+{
+    public IReadOnlyDictionary<string, string>? ImageVersions { get; init; }
+}
 
 public sealed record GroupSocialLinkDto(string Platform, string Url);
 

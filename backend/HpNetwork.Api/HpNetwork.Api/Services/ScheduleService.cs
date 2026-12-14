@@ -60,22 +60,16 @@ public sealed class ScheduleService
         var groupIds = filters.GroupIds.ToHashSet();
         var memberIds = filters.MemberIds.ToHashSet();
 
-        var items = archives
-            .SelectMany(static archive => archive)
-            .Where(item => item.Date >= filters.From && item.Date <= filters.To)
-            .Where(item => selectedTypes.Count == 0 || selectedTypes.Contains(item.Category))
-            .Where(item => groupIds.Count == 0 || item.ArtistsSearch.Any(groupIds.Contains))
-            .Where(item => memberIds.Count == 0 || item.MembersSearch.Any(memberIds.Contains))
-            .Where(item => !filters.FanClubOnly || item.IsFc)
+        var items = ScheduleIndex.Range(archives.Select(ScheduleIndex.For).ToArray(), filters.From, filters.To)
+            .Where(item => selectedTypes.Count == 0 || selectedTypes.Contains(item.Type))
+            .Where(item => groupIds.Count == 0 || item.ArtistIds.Any(groupIds.Contains))
+            .Where(item => memberIds.Count == 0 || item.MemberIds.Any(memberIds.Contains))
+            .Where(item => !filters.FanClubOnly || item.IsFanClubOnly)
             .Where(item =>
                 string.IsNullOrWhiteSpace(filters.Query) ||
-                item.Title.Content.Contains(filters.Query, StringComparison.OrdinalIgnoreCase) ||
-                (item.Note?.Content?.Contains(filters.Query, StringComparison.OrdinalIgnoreCase) ?? false))
-            .OrderBy(item => item.Date)
-            .ThenBy(item => item.Schedule.Start ?? "99:99", StringComparer.Ordinal)
-            .Select(HelloProjectMapping.ToDto)
-            .GroupBy(item => item.Id, StringComparer.Ordinal)
-            .Select(group => group.First())
+                item.Title.Contains(filters.Query, StringComparison.OrdinalIgnoreCase) ||
+                (item.Note?.Contains(filters.Query, StringComparison.OrdinalIgnoreCase) ?? false))
+            .DistinctBy(item => item.Id, StringComparer.Ordinal)
             .ToList();
 
         return new ScheduleSearchResponse
@@ -96,10 +90,7 @@ public sealed class ScheduleService
     {
         var items = await _client.GetSchedulesAsync(year, ct);
 
-        return items
-            .Select(HelloProjectMapping.ToDto)
-            .FirstOrDefault(item =>
-                item.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        return ScheduleIndex.For(items).Find(id);
     }
 
     public static DateOnly GetTodayInJapan() =>

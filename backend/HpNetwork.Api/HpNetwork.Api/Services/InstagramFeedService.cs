@@ -1,5 +1,4 @@
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 
 namespace HpNetwork.Api.Services;
@@ -21,9 +20,9 @@ public sealed class InstagramFeedService(IHttpClientFactory clients, IConfigurat
         try
         {
             if (File.Exists(cacheFile))
-                posts = JsonSerializer.Deserialize<BlogPost[]>(await File.ReadAllTextAsync(cacheFile, ct)) ?? [];
+                posts = await FeedStorage.ReadAsync<BlogPost>(cacheFile, ct);
         }
-        catch (Exception ex) when (ex is IOException or JsonException)
+        catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
         {
             logger.LogWarning(ex, "Could not read the saved Instagram feed");
         }
@@ -48,6 +47,7 @@ public sealed class InstagramFeedService(IHttpClientFactory clients, IConfigurat
         using var client = clients.CreateClient();
         client.Timeout = TimeSpan.FromSeconds(25);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        await using var writer = new FeedWriter<BlogPost>(cacheFile, logger);
         while (!ct.IsCancellationRequested)
         {
             var merged = posts.ToDictionary(post => post.Url);
@@ -73,7 +73,7 @@ public sealed class InstagramFeedService(IHttpClientFactory clients, IConfigurat
                             !DateTimeOffset.TryParse(ReadString(entry, "timestamp"), out var date)) continue;
                         var caption = (ReadString(entry, "caption") ?? "").Trim();
                         var image = ReadString(entry, ReadString(entry, "media_type") == "VIDEO" ? "thumbnail_url" : "media_url");
-                        var preview = string.Concat(caption.EnumerateRunes().Take(180).Select(r => r.ToString()));
+                        var preview = FeedText.Preview(caption, 180);
                         var key = link.GetLeftPart(UriPartial.Path);
                         merged[key] = new(key, "@" + username, account["Author"] ?? "@" + username,
                             date, preview, image, groupId, "Instagram");
@@ -85,11 +85,10 @@ public sealed class InstagramFeedService(IHttpClientFactory clients, IConfigurat
                 }
             }
             var snapshot = merged.Values.OrderByDescending(p => p.Published).ThenBy(p => p.Url, StringComparer.Ordinal).ToArray();
-            posts = snapshot;
-            if (snapshot.Length > 0)
+            if (!posts.SequenceEqual(snapshot))
             {
-                try { await FeedStorage.SaveAsync(cacheFile, snapshot, ct); }
-                catch (IOException ex) { logger.LogWarning(ex, "Could not save Instagram posts"); }
+                posts = snapshot;
+                writer.Schedule(snapshot);
             }
             await Task.Delay(TimeSpan.FromMinutes(30), ct);
         }

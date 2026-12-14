@@ -1,13 +1,13 @@
 import { Link } from "react-router-dom";
+import ExternalLink from "./ExternalLink";
 
 export default function ArchiveItemLink({ navigation, className, returnTo, children }) {
   if (!navigation) return <div className={className}>{children}</div>;
 
   if (navigation.type === "external") {
-    return <a className={className} href={navigation.href}
-      target={navigation.opensInNewTab ? "_blank" : undefined} rel="noreferrer">
+    return <ExternalLink className={className} href={navigation.href}>
       {children}
-    </a>;
+    </ExternalLink>;
   }
 
   return <Link className={className} to={navigation.to} state={{ from: returnTo }}>

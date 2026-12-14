@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { useId, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import BlogFeed from "../components/BlogFeed";
 import GroupArchive from "../components/GroupArchive";
@@ -24,10 +25,12 @@ function hideBrokenImage({ currentTarget }) {
 
 function GroupBanner({ group, profile, loading, error }) {
   const logoFilterId = useId();
+  const bioId = useId();
+  const [bioOpen, setBioOpen] = useState(false);
 
   return (
     <header className="group-banner glass">
-      <div className="group-banner-copy">
+      <div className="group-banner-copy" data-bio-open={profile?.description ? bioOpen : undefined}>
         <h1 className="group-banner-title">
           {profile?.logoUrl && (
             <>
@@ -45,15 +48,21 @@ function GroupBanner({ group, profile, loading, error }) {
         </h1>
         <ProfileSocialLinks links={profile?.socialLinks} />
         {profile?.description && (
-          <details className="group-bio">
-            <summary>Presentación del grupo</summary>
-            <p lang="ja">{profile.description}</p>
-          </details>
+          <>
+            <button type="button" className="group-bio-toggle" aria-expanded={bioOpen}
+              aria-controls={bioId} onClick={() => setBioOpen(open => !open)}>
+              <ChevronRight size={16} aria-hidden="true" />
+              Presentación del grupo
+            </button>
+            <div id={bioId} className="group-bio" role="region" aria-label="Presentación del grupo"
+              tabIndex={bioOpen ? 0 : -1} aria-hidden={!bioOpen}>
+              <p lang="ja">{profile.description}</p>
+            </div>
+          </>
         )}
         {error && <p className="group-banner-status" role="status">El perfil oficial no está disponible por el momento.</p>}
       </div>
-      <ProfilePhotos photos={profile?.photoUrls.map(url => ({ url, width: 810, height: 533 })) ?? []}
-        name={group.name} loading={loading} />
+      <ProfilePhotos photos={profile?.photos ?? []} fallback={group.img} name={group.name} loading={loading} />
     </header>
   );
 }
@@ -83,7 +92,7 @@ function GroupProfileScreen({ group }) {
             <ProfileGalleryTab groupId={group.artistId} official={{
               groupSlug: group.id,
               name: group.name,
-              photos: profile.data?.photoUrls,
+              photos: profile.data?.photos,
               loading: profile.loading,
               members: members.data?.members,
               membersLoading: members.loading,

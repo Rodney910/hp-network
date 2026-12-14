@@ -63,7 +63,7 @@
   font-size: .8rem;
 }
 
-.feed-photos-actions a {
+.feed-photos-actions :is(a, button) {
   display: inline-flex;
   align-items: center;
   gap: .35rem;
@@ -73,6 +73,6 @@
   font-weight: 650;
 }
 
-.feed-photos-actions a:hover {
+.feed-photos-actions :is(a, button):hover {
   text-decoration: underline;
 }

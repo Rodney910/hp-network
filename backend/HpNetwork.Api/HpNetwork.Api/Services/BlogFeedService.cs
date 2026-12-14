@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using System.Xml.Linq;
 using HtmlAgilityPack;
 using HpNetwork.Api.Dtos;
 using HpNetwork.Api.Scraping;
@@ -13,7 +12,7 @@ namespace HpNetwork.Api.Services;
 
 public sealed record BlogPost(string Url, string Title, string? Author, DateTimeOffset? Published,
     string Excerpt, string? Image, int GroupId, string Source = "Ameblo",
-    string[]? PhotoUrls = null);
+    string[]? PhotoUrls = null, string?[]? VideoUrls = null);
 
 public sealed class BlogFeedService(IHttpClientFactory clients, IConfiguration config, IMemoryCache cache,
     ILogger<BlogFeedService> logger) : BackgroundService
@@ -32,12 +31,20 @@ public sealed class BlogFeedService(IHttpClientFactory clients, IConfiguration c
         new(StringComparer.OrdinalIgnoreCase) { "ブログ", "お知らせ", "スタッフ", "その他", "Blog", "未分類" };
     private readonly string store = config["BlogFeed:File"] ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HaroNavi", "ameblo.json");
-    private volatile BlogPost[] posts = [];
-    public IReadOnlyList<BlogPost> Posts => posts;
+    private sealed record Snapshot(BlogPost[] Posts, Dictionary<string, BlogPost> ByUrl);
+    private volatile Snapshot current = new([], []);
+    private void SetPosts(BlogPost[] values) => current = new(values,
+        values.DistinctBy(p => p.Url).ToDictionary(p => p.Url, StringComparer.Ordinal));
+    internal BlogPost? Find(string url) => current.ByUrl.GetValueOrDefault(url);
+    public IReadOnlyList<BlogPost> Posts => current.Posts;
     private volatile bool ready;
     public bool Ready => ready;
     private volatile bool syncing;
     public bool Syncing => syncing;
+    private volatile int[] unavailableGroups = [];
+    public bool IsUnavailable(int? groupId) =>
+        groupId.HasValue ? unavailableGroups.Contains(groupId.Value) : unavailableGroups.Length > 0;
+    private readonly AmebloRss rss = new();
     private readonly Dictionary<string, DateTimeOffset> articleRetries = new(StringComparer.Ordinal);
 
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -46,23 +53,25 @@ public sealed class BlogFeedService(IHttpClientFactory clients, IConfiguration c
         {
             if (File.Exists(store))
             {
-                posts = JsonSerializer.Deserialize<BlogPost[]>(await File.ReadAllTextAsync(store, ct)) ?? [];
-                ready = posts.Length > 0;
+                SetPosts(await FeedStorage.ReadAsync<BlogPost>(store, ct));
+                ready = Posts.Count > 0;
             }
         }
-        catch (Exception ex) when (ex is IOException or JsonException)
+        catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
         {
             logger.LogWarning(ex, "The saved blog feed could not be read");
         }
+        await using var writer = new FeedWriter<BlogPost>(store, logger);
         while (!ct.IsCancellationRequested)
         {
             syncing = true;
             try
             {
-                await RefreshAsync(ct);
+                await RefreshAsync(writer, ct);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
+                unavailableGroups = Sources.Select(source => source.GroupId).Distinct().ToArray();
                 logger.LogWarning(ex, "Ameblo synchronization failed");
             }
             finally
@@ -73,40 +82,52 @@ public sealed class BlogFeedService(IHttpClientFactory clients, IConfiguration c
         }
     }
 
-    private async Task RefreshAsync(CancellationToken ct)
+    private async Task RefreshAsync(FeedWriter<BlogPost> writer, CancellationToken ct)
     {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var added = 0;
+        var completed = 0;
         using var client = clients.CreateClient("Ameblo");
         var discovered = new ConcurrentBag<BlogPost>();
+        var failures = new ConcurrentBag<int>();
         await Parallel.ForEachAsync(Sources, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
             async (source, token) =>
             {
                 try
                 {
-                    foreach (var entry in await ReadSourceAsync(client, source.Blog, source.GroupId, token))
+                    foreach (var entry in await rss.ReadAsync(client, source.Blog, source.GroupId, token))
                         discovered.Add(entry);
                 }
                 catch (Exception ex) when (!token.IsCancellationRequested &&
                     ex is HttpRequestException or OperationCanceledException or System.Xml.XmlException or InvalidDataException)
                 {
+                    failures.Add(source.GroupId);
                     logger.LogWarning(ex, "Ameblo feed unavailable for {Blog}", source.Blog);
                 }
             });
 
-        var merged = posts.ToDictionary(post => post.Url, StringComparer.Ordinal);
+        unavailableGroups = failures.Distinct().ToArray();
+        if (failures.Count < Sources.Count) ready = true;
+        var merged = current.ByUrl;
+        var changed = false;
         foreach (var entry in discovered)
         {
             merged.TryGetValue(entry.Url, out var previous);
-            merged[entry.Url] = entry with
+            var updated = entry with
             {
                 Author = previous?.Author,
                 Image = previous?.Image,
                 PhotoUrls = previous?.PhotoUrls
             };
+            if (updated == previous) continue;
+            if (previous is null) added++;
+            if (!changed) merged = new(merged, StringComparer.Ordinal);
+            merged[entry.Url] = updated;
+            changed = true;
         }
 
-        if (merged.Count == 0) return;
-        if (!discovered.IsEmpty)
-            await PublishAsync(merged.Values, ct);
+        if (changed)
+            Publish(merged.Values, writer);
 
         var now = DateTimeOffset.UtcNow;
         var pending = merged.Values
@@ -119,6 +140,11 @@ public sealed class BlogFeedService(IHttpClientFactory clients, IConfiguration c
 
         foreach (var batch in pending.Chunk(24))
         {
+            if (!changed)
+            {
+                merged = new(merged, StringComparer.Ordinal);
+                changed = true;
+            }
             var enriched = new ConcurrentBag<BlogPost>();
             var failed = new ConcurrentBag<string>();
             await Parallel.ForEachAsync(batch, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
@@ -144,65 +170,46 @@ public sealed class BlogFeedService(IHttpClientFactory clients, IConfiguration c
                 merged[post.Url] = post;
             }
             if (!enriched.IsEmpty)
-                await PublishAsync(merged.Values, ct);
+                Publish(merged.Values, writer);
+            completed += enriched.Count;
         }
+        logger.LogInformation("Ameblo: {Sources} sources, {Failed} unavailable, {New} new posts, {Completed} articles enriched in {ElapsedMs:F1} ms",
+            Sources.Count, failures.Count, added, completed, BackendMetrics.Sync("ameblo", started));
     }
 
-    private static async Task<IReadOnlyList<BlogPost>> ReadSourceAsync(
-        HttpClient client, string blog, int groupId, CancellationToken ct)
+    private sealed record Article(string? Author, string? Title, DateTimeOffset? Published,
+        string[] Photos, Lazy<string> Content)
     {
-        var xml = await client.GetStringAsync($"https://rssblog.ameba.jp/{blog}/rss20.xml", ct);
-        var channel = XDocument.Parse(xml).Root?.Element("channel")
-            ?? throw new InvalidDataException("Missing RSS channel.");
-        var entries = new List<BlogPost>();
-        foreach (var item in channel.Elements("item"))
+        public BlogPost Apply(BlogPost seed) => seed with
         {
-            var url = (string?)item.Element("link");
-            var title = ((string?)item.Element("title"))?.Trim();
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
-                uri.Host != "ameblo.jp" || !uri.AbsolutePath.StartsWith($"/{blog}/entry-", StringComparison.Ordinal) ||
-                string.IsNullOrWhiteSpace(title) || !DateTimeOffset.TryParse((string?)item.Element("pubDate"),
-                    CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var published)) continue;
-
-            var body = new HtmlDocument();
-            body.LoadHtml((string?)item.Element("description") ?? "");
-            foreach (var footer in body.DocumentNode.SelectNodes("//a|//p[contains(.,'著作権保護')]")?.ToArray() ?? [])
-                footer.Remove();
-            var excerpt = HtmlEntity.DeEntitize(body.DocumentNode.InnerText).Trim().TrimStart('\uFEFF');
-            var preview = string.Concat(excerpt.EnumerateRunes().Take(150).Select(r => r.ToString()));
-            entries.Add(new(uri.GetLeftPart(UriPartial.Path), title, null, published, preview, null, groupId));
-        }
-        if (entries.Count == 0) throw new InvalidDataException("No valid entries in the Ameblo feed.");
-        return entries;
+            Title = seed.Title.Length == 0 ? Title ?? "" : seed.Title,
+            Published = seed.Published ?? Published,
+            Author = Author ?? seed.Author,
+            Image = Photos.FirstOrDefault(),
+            PhotoUrls = Photos
+        };
     }
 
-    internal static async Task<BlogPost> ReadArticleAsync(HttpClient client, BlogPost post, CancellationToken ct)
-    {
-        var article = await ReadArticleDocumentAsync(client, post, ct);
-        return article.Post;
-    }
+    internal async Task<BlogPost> ReadArticleAsync(HttpClient client, BlogPost post, CancellationToken ct) =>
+        (await ArticleAsync(client, post.Url, ct)).Apply(post);
 
     public async Task<AmebloPostDetailDto?> ReadPostDetailAsync(string blog, string entryId, CancellationToken ct)
     {
         var source = Sources.FirstOrDefault(source => source.Blog == blog);
         if (source.Blog is null || !IsEntryId(entryId)) return null;
 
-        return await cache.GetOrCreateAsync<AmebloPostDetailDto?>($"ameblo:post-detail:{blog}:{entryId}", async entry =>
+        return await cache.GetSharedAsync<AmebloPostDetailDto?>($"ameblo:post-detail:{blog}:{entryId}", ct, async entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30);
             using var client = clients.CreateClient("Ameblo");
             var url = $"https://ameblo.jp/{blog}/entry-{entryId}.html";
-            var seed = Posts.FirstOrDefault(post => post.Url == url) ?? new BlogPost(url, "", null, null, "", null, source.GroupId);
+            var seed = Find(url) ?? new BlogPost(url, "", null, null, "", null, source.GroupId);
             try
             {
-                var (post, body, photos) = await ReadArticleDocumentAsync(client, seed, ct);
-                var indexes = photos.Select((photo, index) => (photo, index)).ToDictionary(item => item.photo, item => item.index);
-                var content = AmebloArticleHtml.Clean(body, new Uri(url), image =>
-                    ReadArticlePhotoUrl(image) is { } original && indexes.TryGetValue(original, out var index)
-                        ? (index, original) : null);
-
+                var article = await ArticleAsync(client, url, ct);
+                var post = article.Apply(seed);
                 return new AmebloPostDetailDto(blog, entryId, source.GroupId, post.Title, post.Author, post.Published,
-                    content, photos.Select((original, index) => new AmebloPostPhotoDto(index, original)).ToArray());
+                    article.Content.Value, article.Photos.Select((original, index) => new AmebloPostPhotoDto(index, original)).ToArray());
             }
             catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
             {
@@ -214,30 +221,37 @@ public sealed class BlogFeedService(IHttpClientFactory clients, IConfiguration c
 
     internal static bool IsEntryId(string id) => id.Length is > 0 and <= 20 && id.All(char.IsAsciiDigit);
 
-    private static async Task<(BlogPost Post, HtmlNode Body, string[] Photos)> ReadArticleDocumentAsync(
-        HttpClient client, BlogPost post, CancellationToken ct)
+    private async Task<Article> ArticleAsync(HttpClient client, string url, CancellationToken ct)
     {
-        var article = new HtmlDocument();
-        article.LoadHtml(await client.GetStringAsync(post.Url, ct));
-        var body = article.GetElementbyId("entryBody")
-            ?? throw new InvalidDataException("Missing Ameblo article body.");
-
-        var images = body.SelectNodes(".//img")?.AsEnumerable() ?? Enumerable.Empty<HtmlNode>();
-        var origin = new Uri(post.Url);
-        var photos = images.Where(image => !AmebloArticleHtml.IsMediaThumbnail(image, origin))
-            .Select(ReadArticlePhotoUrl).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
-
-        var metadata = ReadArticleMetadata(article, post.Url);
-        var enriched = post with
+        // One parsed article for overlapping feed, gallery and viewer requests. Keep
+        // only the body fragment briefly; never retain the entire upstream page.
+        var result = await cache.GetSharedAsync("ameblo:article:" + url, ct, async entry =>
         {
-            Title = post.Title.Length == 0 ? metadata.Title ?? "" : post.Title,
-            Published = post.Published ?? metadata.Published,
-            Author = metadata.Author ?? post.Author,
-            Image = photos.FirstOrDefault(),
-            PhotoUrls = photos
-        };
-        return (enriched, body, photos);
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1);
+            var article = new HtmlDocument();
+            article.LoadHtml(await client.GetStringAsync(url, ct));
+            var body = article.GetElementbyId("entryBody")
+                ?? throw new InvalidDataException("Missing Ameblo article body.");
+            var origin = new Uri(url);
+            var images = body.SelectNodes(".//img")?.AsEnumerable() ?? Enumerable.Empty<HtmlNode>();
+            var photos = images.Where(image => !AmebloArticleHtml.IsMediaThumbnail(image, origin))
+                .Select(ReadArticlePhotoUrl).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+            var metadata = ReadArticleMetadata(article, url);
+            return new Article(metadata.Author, metadata.Title, metadata.Published, photos,
+                CleanContent(body.InnerHtml, origin, photos));
+        });
+        return result!;
     }
+
+    private static Lazy<string> CleanContent(string html, Uri origin, string[] photos) => new(() =>
+    {
+        var fragment = new HtmlDocument();
+        fragment.LoadHtml(html);
+        var indexes = photos.Select((photo, index) => (photo, index)).ToDictionary(item => item.photo, item => item.index);
+        return AmebloArticleHtml.Clean(fragment.DocumentNode, origin, image =>
+            ReadArticlePhotoUrl(image) is { } original && indexes.TryGetValue(original, out var index)
+                ? (index, original) : null);
+    });
 
     private static string? ReadArticlePhotoUrl(HtmlNode image)
     {
@@ -299,11 +313,12 @@ public sealed class BlogFeedService(IHttpClientFactory clients, IConfiguration c
         return uri.GetLeftPart(UriPartial.Path);
     }
 
-    private async Task PublishAsync(IEnumerable<BlogPost> entries, CancellationToken ct)
+    private void Publish(IEnumerable<BlogPost> entries, FeedWriter<BlogPost> writer)
     {
         var sorted = entries.OrderByDescending(p => p.Published).ThenBy(p => p.Url, StringComparer.Ordinal).ToArray();
-        posts = sorted;
         ready = true;
-        await FeedStorage.SaveAsync(store, sorted, ct);
+        if (sorted.SequenceEqual(Posts)) return;
+        SetPosts(sorted);
+        writer.Schedule(sorted);
     }
 }

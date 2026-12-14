@@ -15,7 +15,10 @@ public sealed record MemberProfileDto(
     MemberColorDto? Color,
     IReadOnlyList<MemberProfileFieldDto> Details,
     IReadOnlyList<MemberProfilePhotoDto> Photos,
-    IReadOnlyList<GroupSocialLinkDto> SocialLinks);
+    IReadOnlyList<GroupSocialLinkDto> SocialLinks)
+{
+    public IReadOnlyDictionary<string, string>? ImageVersions { get; init; }
+}
 
 public sealed record MemberColorDto(string Name, string? Hex);
 

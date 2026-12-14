@@ -58,7 +58,10 @@ public sealed class FilterOptionsService
         _logger = logger;
     }
 
-    public async Task<FilterOptionsDto> GetAsync(CancellationToken ct)
+    public Task<FilterOptionsDto> GetAsync(CancellationToken ct) =>
+        _cache.ShareAsync(CacheKey, ct, () => ReadCachedAsync(ct));
+
+    private async Task<FilterOptionsDto> ReadCachedAsync(CancellationToken ct)
     {
         if (_cache.TryGetValue(CacheKey, out FilterOptionsDto? cached) &&
             cached is not null)

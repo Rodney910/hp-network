@@ -9,6 +9,8 @@
 
 .gallery-sources {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: .15rem;
   padding: .25rem;
   border-radius: .9rem;

@@ -1,4 +1,5 @@
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import ExternalLink from "./ExternalLink";
+import { ArrowLeft, ExternalLink as ExternalLinkIcon } from "lucide-react";
 import { Link } from "react-router-dom";
 import GlassPanel from "./GlassPanel";
 import LoadingIndicator from "./LoadingIndicator";
@@ -23,15 +24,10 @@ export function DetailPage({
         {children}
 
         {sourceUrl && (
-          <a
-            href={sourceUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="detail-source"
-          >
+          <ExternalLink href={sourceUrl} className="detail-source">
             Abrir la fuente original
-            <ExternalLink aria-hidden="true" className="icon-small" />
-          </a>
+            <ExternalLinkIcon aria-hidden="true" className="icon-small" />
+          </ExternalLink>
         )}
       </GlassPanel>
     </article>
