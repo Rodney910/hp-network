@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using HtmlAgilityPack;
 using HpNetwork.Api.Dtos;
 using HpNetwork.Api.Scraping;
@@ -12,7 +13,17 @@ namespace HpNetwork.Api.Services;
 
 public sealed record BlogPost(string Url, string Title, string? Author, DateTimeOffset? Published,
     string Excerpt, string? Image, int GroupId, string Source = "Ameblo",
-    string[]? PhotoUrls = null, string?[]? VideoUrls = null);
+    string[]? PhotoUrls = null, string?[]? VideoUrls = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InstagramAccount[]? Profiles { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OwnerUsername { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? Coauthors { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? EstimatedDate { get; init; }
+}
 
 public sealed class BlogFeedService(IHttpClientFactory clients, IConfiguration config, IMemoryCache cache,
     ILogger<BlogFeedService> logger) : BackgroundService

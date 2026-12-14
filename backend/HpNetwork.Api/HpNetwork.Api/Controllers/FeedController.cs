@@ -12,8 +12,11 @@ namespace HpNetwork.Api.Controllers;
 [Route("api/feed")]
 public sealed class FeedController(BlogFeedService feed, FeedIndex index,
     InstagramPublicFeed publicFeed, InstagramPhotos instagramPhotos,
-    AmebloGalleryService gallery, ILogger<FeedController> logger) : ControllerBase
+    AmebloGalleryService gallery, ILogger<FeedController> logger, IConfiguration config) : ControllerBase
 {
+    private readonly string mediaCacheControl =
+        $"public, max-age={60 * Math.Clamp(config.GetValue("Instagram:CacheMinutes", 10), 1, 60)}";
+
     private string InstagramImageUrl(string file) =>
         $"{Request.Scheme}://{Request.Host}{Request.PathBase}/api/feed/instagram/images/{file}";
 
@@ -21,10 +24,12 @@ public sealed class FeedController(BlogFeedService feed, FeedIndex index,
         $"{Request.Scheme}://{Request.Host}{Request.PathBase}/api/feed/instagram/videos/{key}";
 
     [HttpGet]
-    public IActionResult Get([FromQuery] string? after, [FromQuery] string? source,
-        [FromQuery] int? groupId, [FromQuery] string? author)
+    public async Task<IActionResult> Get([FromQuery] string? after, [FromQuery] string? source,
+        [FromQuery] int? groupId, [FromQuery] string? author, CancellationToken ct)
     {
-        var page = index.Current.Read(after, source, groupId, author);
+        var (page, instagramUnavailable, syncing) = await index.ReadAsync(after, source, groupId, author, ct);
+        if (page is null && instagramUnavailable)
+            return Problem(statusCode: 503, title: "Instagram feed is temporarily unavailable.");
         if (page is null) return BadRequest("Unknown feed cursor.");
         var items = page.Items.Select(post =>
         {
@@ -35,24 +40,26 @@ public sealed class FeedController(BlogFeedService feed, FeedIndex index,
         }).ToArray();
         var includesAmeblo = source is null or "Ameblo";
         var unavailable = (includesAmeblo && feed.IsUnavailable(groupId)) ||
-            (source == "Instagram" && publicFeed.IsUnavailable(groupId));
+            instagramUnavailable;
         return Ok(new {
             items,
             unavailable,
+            instagramRefreshing = syncing,
             syncing = (includesAmeblo && (feed.Syncing || (!feed.Ready && !unavailable))) ||
-                (source == "Instagram" && publicFeed.Syncing && items.Length == 0),
+                syncing,
             next = page.Next, sources = page.Sources, groups = page.Groups, authors = page.Authors
         });
     }
 
     [HttpGet("posts/instagram/{shortcode}")]
-    public IActionResult GetInstagramPost(string shortcode)
+    public async Task<IActionResult> GetInstagramPost(string shortcode, CancellationToken ct)
     {
-        var post = publicFeed.Current.ByCode.GetValueOrDefault(shortcode);
+        var post = await publicFeed.PostAsync(shortcode, ct, enrich: true);
         if (post is null) return NotFound();
         return Ok(new
         {
             post.Id, post.Shortcode, post.GroupId, post.Author, post.Username, post.Published, post.Caption,
+            post.OwnerUsername, post.Coauthors, post.Profiles, post.EstimatedDate,
             url = $"https://www.instagram.com/p/{post.Shortcode}/",
             photos = post.Media.Select((m, index) => new { index, previewUrl = InstagramImageUrl(m.FileName),
                 originalUrl = m.Video ? InstagramImageUrl(m.FileName) :
@@ -65,16 +72,14 @@ public sealed class FeedController(BlogFeedService feed, FeedIndex index,
     [HttpGet("instagram/photos/{shortcode}/{index:int}/{preview}")]
     public async Task<IActionResult> InstagramPhoto(string shortcode, int index, string preview, CancellationToken ct)
     {
-        var post = publicFeed.Current.ByCode.GetValueOrDefault(shortcode);
+        var post = await publicFeed.PostAsync(shortcode, ct);
         if (post is null || index < 0 || index >= post.Media.Length || post.Media[index].FileName != preview)
             return NotFound();
-        var file = await instagramPhotos.ResolveAsync(post, index, ct);
-        if (file == preview && post.Media[index].PendingUrl is not null)
-            await publicFeed.EnsurePreviewAsync(post.Media[index], ct);
-        if (publicFeed.Find(file) is not { } image) return NotFound();
-        Response.Headers.CacheControl = file == preview ? "no-store" : "public, max-age=31536000, immutable";
+        var (image, original) = await instagramPhotos.ResolveAsync(post, index, ct);
+        if (image is null) return NotFound();
+        Response.Headers.CacheControl = original ? mediaCacheControl : "no-store";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
-        return PhysicalFile(image.Path, image.Type);
+        return File(image.Bytes, image.Type);
     }
 
     [HttpGet("instagram/videos/{shortcode}/{index:int}")]
@@ -82,21 +87,19 @@ public sealed class FeedController(BlogFeedService feed, FeedIndex index,
     public async Task<IActionResult> InstagramVideo(string shortcode, int index,
         [FromServices] InstagramVideos videos, CancellationToken ct)
     {
-        var path = await videos.GetAsync(shortcode, index, ct);
-        if (path is null) return NotFound();
-        Response.Headers.CacheControl = "public, max-age=86400";
-        return PhysicalFile(path, "video/mp4", enableRangeProcessing: true);
+        var video = await videos.GetAsync(shortcode, index, ct);
+        if (video is null) return NotFound();
+        Response.Headers.CacheControl = mediaCacheControl;
+        return File(video.Bytes, video.Type, enableRangeProcessing: true);
     }
 
     [HttpGet("instagram/images/{file}")]
     public async Task<IActionResult> InstagramImage(string file, CancellationToken ct)
     {
-        if (publicFeed.Current.Pending.TryGetValue(file, out var media))
-            await publicFeed.EnsurePreviewAsync(media, ct);
-        if (publicFeed.Find(file) is not { } image) return NotFound();
-        Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        if (await instagramPhotos.PreviewAsync(file, ct) is not { } image) return NotFound();
+        Response.Headers.CacheControl = mediaCacheControl;
         Response.Headers["X-Content-Type-Options"] = "nosniff";
-        return PhysicalFile(image.Path, image.Type);
+        return File(image.Bytes, image.Type);
     }
 
     [HttpGet("posts/ameblo/{blog}/{entryId}")]
@@ -120,7 +123,8 @@ public sealed class FeedController(BlogFeedService feed, FeedIndex index,
         Ok(publicFeed.HasGallery(groupId, author));
 
     [HttpGet("gallery/instagram")]
-    public IActionResult GetInstagramGallery(int groupId, string month, string? author, DateOnly? after)
+    public async Task<IActionResult> GetInstagramGallery(int groupId, string month, string? author, DateOnly? after,
+        CancellationToken ct)
     {
         if (!GroupProfileScraper.Groups.Any(g => g.ArtistId == groupId)) return BadRequest("Unknown gallery group.");
         if (string.IsNullOrEmpty(month) || month.Length != 7 || !DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd",
@@ -128,7 +132,18 @@ public sealed class FeedController(BlogFeedService feed, FeedIndex index,
             return BadRequest("Invalid gallery month.");
         if (after is { } day && (day.Year != date.Year || day.Month != date.Month))
             return BadRequest("Invalid gallery cursor.");
-        return Ok(InstagramGallery.Read(publicFeed.Posts, groupId, author, date, after, InstagramImageUrl));
+        static DateTimeOffset Midnight(DateOnly d) => new(d.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(9));
+        var start = Midnight(date);
+        var end = Midnight(after ?? date.AddMonths(1));
+        InstagramGallery.Page? page = null;
+        var result = await publicFeed.QueryAsync(groupId, author, posts =>
+        {
+            page = InstagramGallery.Read(posts, groupId, author, date, after, InstagramImageUrl);
+            return page.Next is { } next ? Midnight(next) : start;
+        }, ct, start, end);
+        if (result.Unavailable && page!.Items.Count == 0)
+            return Problem(statusCode: 503, title: "Instagram gallery is temporarily unavailable.");
+        return Ok(page);
     }
 
     [HttpGet("gallery")]
@@ -177,14 +192,12 @@ public sealed class FeedController(BlogFeedService feed, FeedIndex index,
         {
             const string prefix = "https://www.instagram.com/p/";
             if (!postUrl.EndsWith('/') || postUrl.Length <= prefix.Length) return NotFound();
-            var post = publicFeed.Current.ByCode.GetValueOrDefault(postUrl[prefix.Length..^1]);
+            var post = await publicFeed.PostAsync(postUrl[prefix.Length..^1], ct);
             if (post is null || index < 0 || index >= post.Media.Length) return NotFound();
-            var file = await instagramPhotos.ResolveAsync(post, index, ct);
-            if (file == post.Media[index].FileName && post.Media[index].PendingUrl is not null)
-                await publicFeed.EnsurePreviewAsync(post.Media[index], ct);
-            if (publicFeed.Find(file) is not { } image) return NotFound();
+            var (image, _) = await instagramPhotos.ResolveAsync(post, index, ct);
+            if (image is null) return NotFound();
             Response.Headers.CacheControl = "no-store";
-            return PhysicalFile(image.Path, image.Type, $"{post.Shortcode}-{index + 1}{Path.GetExtension(image.Path)}");
+            return File(image.Bytes, image.Type, $"{post.Shortcode}-{index + 1}{image.Extension}");
         }
         var photos = feed.Find(postUrl)?.PhotoUrls;
         if (photos is null || index < 0 || index >= photos.Length ||

@@ -3,11 +3,12 @@ using HpNetwork.Api.Scraping.Scrapers;
 
 namespace HpNetwork.Api.Services;
 
-public sealed class ProfileSyncService(IServiceScopeFactory scopes, ProfileImages images,
+public sealed class ProfileSyncService(IServiceScopeFactory scopes, ProfileImages images, ProfileCache profiles,
     ILogger<ProfileSyncService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        profiles.Discovering = true;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -19,6 +20,7 @@ public sealed class ProfileSyncService(IServiceScopeFactory scopes, ProfileImage
             {
                 logger.LogWarning(ex, "Could not synchronize profiles");
             }
+            profiles.Discovering = false;
             await Task.Delay(TimeSpan.FromMinutes(5), stoppingToken);
         }
     }

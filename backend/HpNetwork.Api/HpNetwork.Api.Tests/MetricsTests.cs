@@ -13,6 +13,33 @@ namespace HpNetwork.Api.Tests;
 public class MetricsTests
 {
     [Fact]
+    public void InstagramMetricsSeparateTransferredBytesFromCacheHits()
+    {
+        var events = new ConcurrentBag<string>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (instrument.Meter.Name == "HaroNavi.Backend" && instrument.Name.StartsWith("haronavi.instagram."))
+                current.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+        {
+            if (tags.Length == 0 || tags[0].Value as string != "fixture") return;
+            events.Add(tags.Length == 1 ? $"bytes:{value}" : $"{tags[1].Value}:{value}");
+        });
+        listener.SetMeasurementEventCallback<double>((instrument, value, tags, _) =>
+        {
+            if (instrument.Name == "haronavi.instagram.duration" && tags[0].Value as string == "fixture" && value >= 0)
+                events.Add("duration");
+        });
+        listener.Start();
+        BackendMetrics.InstagramQuery("fixture", "partial", Stopwatch.GetTimestamp());
+        BackendMetrics.InstagramFile("fixture", "download", 2048);
+        BackendMetrics.InstagramFile("fixture", "hit");
+        Assert.Equal(["bytes:2048", "download:1", "duration", "hit:1"], events.Order().ToArray());
+    }
+
+    [Fact]
     public void MeasuresSyncDurationAndDistinguishesDownloadsFromReuse()
     {
         var events = new ConcurrentBag<string>();

@@ -8,6 +8,26 @@ internal static class BackendMetrics
     private static readonly Meter Meter = new("HaroNavi.Backend");
     private static readonly Histogram<double> SyncDuration = Meter.CreateHistogram<double>("haronavi.sync.duration", "ms");
     private static readonly Counter<long> Images = Meter.CreateCounter<long>("haronavi.images", "{image}");
+    private static readonly Histogram<double> InstagramDuration = Meter.CreateHistogram<double>("haronavi.instagram.duration", "ms");
+    private static readonly Counter<long> InstagramMedia = Meter.CreateCounter<long>("haronavi.instagram.media", "{request}");
+    private static readonly Counter<long> InstagramBytes = Meter.CreateCounter<long>("haronavi.instagram.bytes", "By");
+    private static readonly Counter<long> InstagramPauses = Meter.CreateCounter<long>("haronavi.instagram.pauses", "{pause}");
+
+    internal static double InstagramQuery(string operation, string result, long started)
+    {
+        var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        InstagramDuration.Record(elapsed, new("operation", operation), new("result", result));
+        return elapsed;
+    }
+
+    internal static void InstagramFile(string kind, string result, int length = 0)
+    {
+        InstagramMedia.Add(1, new("kind", kind), new("result", result));
+        if (length > 0) InstagramBytes.Add(length, new KeyValuePair<string, object?>("kind", kind));
+        if (kind != "video" && result is "download" or "hit") Image("instagram", length);
+    }
+
+    internal static void InstagramPause() => InstagramPauses.Add(1);
     private static long downloaded, reused, bytes;
 
     internal static double Sync(string source, long started)

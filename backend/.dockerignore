@@ -1,0 +1,14 @@
+**
+!requirements.txt
+!HpNetwork.Api/
+!HpNetwork.Api/HpNetwork.Api/
+!HpNetwork.Api/HpNetwork.Api/**
+**/bin/
+**/obj/
+**/.vs/
+**/*.user
+**/*.http
+**/.env*
+**/Properties/launchSettings.json
+**/appsettings.Development.json
+**/__pycache__/

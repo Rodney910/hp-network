@@ -8,6 +8,29 @@ namespace HpNetwork.Api.Services;
 
 internal static class ApiTransport
 {
+    internal static void AddFrontendCors(this IServiceCollection services, IConfiguration config, bool development)
+    {
+        var origins = config.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+        if (!development)
+        {
+            for (var i = 0; i < origins.Length; i++)
+            {
+                if (!Uri.TryCreate(origins[i], UriKind.Absolute, out var uri) ||
+                    uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length != 0 ||
+                    uri.PathAndQuery != "/" || uri.Fragment.Length != 0 || uri.Host.Contains('*'))
+                    throw new InvalidOperationException($"Cors:AllowedOrigins:{i} must be an HTTPS origin without a path.");
+                origins[i] = uri.GetLeftPart(UriPartial.Authority);
+            }
+        }
+
+        services.AddCors(options => options.AddDefaultPolicy(policy =>
+        {
+            if (development) policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod();
+            else policy.WithOrigins(origins).WithMethods("GET", "HEAD").AllowAnyHeader()
+                .WithExposedHeaders("Content-Disposition", "Content-Range", "Accept-Ranges");
+        }));
+    }
+
     internal static void AddApiTransport(this IServiceCollection services)
     {
         // Typed clients get independent HttpClient instances over one handler pool.

@@ -4,6 +4,8 @@ using HpNetwork.Api.Scraping.Scrapers;
 using HpNetwork.Api.Services;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -50,8 +52,9 @@ public sealed class ExtractorTests
                 <pubDate>Tue, 01 Dec 2026 00:00:00 GMT</pubDate><title>Title</title></item></channel></rss>
                 """);
         });
-        using var instagram = new InstagramPublicFeed(new ProfileCache(config, NullLogger<ProfileCache>.Instance),
-            handler, config, new InstagramRateLimit(), NullLogger<InstagramPublicFeed>.Instance);
+        var instagram = new InstagramPublicFeed(new ProfileCache(config, NullLogger<ProfileCache>.Instance),
+            handler, config, new InstagramRateLimit(), NullLogger<InstagramPublicFeed>.Instance,
+            new StubLoader().Extractor(cache), cache);
         using var legacy = new InstagramFeedService(handler, config, NullLogger<InstagramFeedService>.Instance);
         async Task Refresh()
         {
@@ -121,7 +124,8 @@ public sealed class ExtractorTests
             ]}}}
             """));
         using var client = handler.CreateClient();
-        var details = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => cache.InstagramDetailAsync(client, "abc", default)));
+        var extractor = new StubLoader().Extractor(cache);
+        var details = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => extractor.DetailAsync(client, "abc", null, default)));
         Assert.Equal(1, handler.Calls);
         Assert.All(details, d => Assert.Same(details[0], d));
         var detail = details[0];
@@ -148,6 +152,160 @@ public sealed class ExtractorTests
         var (posts, skipped) = await InstagramScraper.ReadAsync(client, "test", default);
         Assert.Equal("名前 🌸", Assert.Single(posts).Caption);
         Assert.Equal(1, skipped);
+    }
+
+    [Fact]
+    public async Task HybridListingUsesProfileTimestampAndSkipsUnchangedPosts()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var loader = new StubLoader("""
+            [{"id":"11","shortcode":"abc","owner":"original","caption":"全文 🌸","mediaType":1,"coauthors":["group"]}]
+            """);
+        using var handler = new Upstream((_, _) => Ok("""
+            {"graphql_media":[{"shortcode_media":{"id":"11","shortcode":"abc","taken_at_timestamp":123,
+              "display_url":"https://a.fbcdn.net/photo.jpg"}}]}
+            """));
+        using var client = handler.CreateClient();
+        var extractor = loader.Extractor(cache);
+        var history = new Dictionary<string, InstagramPost>();
+        var page = await extractor.ReadAsync(client, "group", history, default);
+        var item = Assert.Single(page.Items);
+        Assert.Equal("original", item.Owner);
+        Assert.Equal("全文 🌸", item.Caption);
+        Assert.Equal(123L, item.Published.ToUnixTimeSeconds());
+        history[item.Shortcode] = new(item.Id, item.Shortcode, 1, "Group", "group", item.Published,
+            item.Caption, [new("preview", false)]) { OwnerUsername = item.Owner, Coauthors = item.Coauthors };
+        Assert.Empty((await extractor.ReadAsync(client, "group", history, default)).Items);
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(0, loader.Details);
+    }
+
+    [Fact]
+    public async Task PhotoHtmlSuppliesPreviewAndOriginalWithoutAnotherRequest()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var loader = new StubLoader("""
+            [{"id":"4050346342157432116","shortcode":"abc","owner":"group","caption":"写真","mediaType":1}]
+            """);
+        using var handler = new Upstream((_, call) => call == 1 ? Ok("""{"graphql_media":[]}""") : Ok("""
+            <a class="EmbeddedMedia" href="https://www.instagram.com/p/abc/?utm_source=ig_embed">
+              <img class="EmbeddedMediaImage" src="https://a.fbcdn.net/sample.jpg"
+                srcset="https://a.fbcdn.net/high.jpg?a=1&amp;b=2 2048w,https://host.invalid/bad 4096w,https://a.fbcdn.net/preview.jpg 640w" />
+            </a>
+            """));
+        using var client = handler.CreateClient();
+        var extractor = loader.Extractor(cache);
+        var page = await extractor.ReadAsync(client, "group", new Dictionary<string, InstagramPost>(), default);
+        var item = Assert.Single(page.Items);
+        Assert.Equal("https://a.fbcdn.net/preview.jpg", Assert.Single(item.Media).Url);
+        Assert.Equal(1797058931604L, item.Published.ToUnixTimeMilliseconds());
+        var detail = await extractor.DetailAsync(client, "abc", item.Id, default);
+        Assert.Equal("https://a.fbcdn.net/high.jpg?a=1&b=2", Assert.Single(detail.Photos)!.Largest!.AbsoluteUri);
+        Assert.Equal(2, handler.Calls);
+        Assert.Equal(0, loader.Details);
+    }
+
+    [Theory]
+    [InlineData("<html>Unavailable</html>")]
+    [InlineData("""{"shortcode_media":{"id":"11","shortcode":"abc","is_video":true,"display_url":"https://a.fbcdn.net/poster"}}""")]
+    public async Task MissingEmbedOrVideoUsesOneSharedFallback(string embed)
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var loader = new StubLoader(detail: """
+            {"id":"11","shortcode":"abc","is_video":true,"display_url":"https://a.fbcdn.net/poster",
+             "video_url":"https://a.cdninstagram.com/video.mp4","taken_at_timestamp":987}
+            """);
+        using var handler = new Upstream((_, _) => Ok(embed));
+        using var client = handler.CreateClient();
+        var extractor = loader.Extractor(cache);
+        var results = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ =>
+            extractor.DetailAsync(client, "abc", null, default)));
+        Assert.Equal("/video.mp4", results[0].Videos[0]!.AbsolutePath);
+        Assert.Equal(987L, results[0].Published!.Value.ToUnixTimeSeconds());
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(1, loader.Details);
+    }
+
+    [Fact]
+    public async Task CarouselCoverDoesNotReplaceMixedMediaAndFallbackHonorsOriginalPositions()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var loader = new StubLoader("""
+            [{"id":"123","shortcode":"abc","owner":"artist","caption":"collab","mediaType":8}]
+            """, """
+            {"id":"123","shortcode":"abc","taken_at_timestamp":555,"edge_sidecar_to_children":{"edges":[
+              {"node":{"id":"1","display_url":"https://a.fbcdn.net/photo"}},
+              {"node":{"id":"2","is_video":true,"display_url":"https://a.fbcdn.net/poster",
+                  "video_url":"https://a.fbcdn.net/movie.mp4"}}]}}
+            """);
+        using var handler = new Upstream((_, n) => n == 1 ? Ok("""{"graphql_media":[]}""") : Ok("""
+            <a class="EmbeddedMedia" href="https://www.instagram.com/p/abc/">
+              <img class="EmbeddedMediaImage" src="https://a.fbcdn.net/cover.jpg" />
+            </a>
+            """));
+        using var client = handler.CreateClient();
+        var extractor = loader.Extractor(cache);
+        var page = await extractor.ReadAsync(client, "group", new Dictionary<string, InstagramPost>(), default);
+        var post = Assert.Single(page.Items);
+        Assert.Equal("artist", post.Owner);
+        Assert.Equal(555L, post.Published.ToUnixTimeSeconds());
+        Assert.Equal(new[] { false, true }, post.Media.Select(m => m.Video));
+        var detail = await extractor.DetailAsync(client, "abc", null, default);
+        Assert.Null(detail.Videos[0]);
+        Assert.Equal("/movie.mp4", detail.Videos[1]!.AbsolutePath);
+        Assert.Equal(1, loader.Details);
+    }
+
+    [Fact]
+    public async Task RestrictedMediaDoesNotTriggerAnotherSource()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var loader = new StubLoader();
+        using var handler = new Upstream((_, _) => Ok("""
+            {"shortcode_media":{"shortcode":"abc","copyright_blocked":true}}
+            """));
+        using var client = handler.CreateClient();
+        var detail = await loader.Extractor(cache).DetailAsync(client, "abc", null, default);
+        Assert.True(detail.Restricted);
+        Assert.Empty(detail.Photos);
+        Assert.Equal(0, loader.Details);
+    }
+
+    [Fact]
+    public async Task RateLimitDoesNotTriggerAnotherSource()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var loader = new StubLoader();
+        using var handler = new Upstream((_, _) => new(HttpStatusCode.TooManyRequests));
+        var limit = new InstagramRateLimit();
+        using var client = new HttpClient(new InstagramRateHandler(limit) { InnerHandler = handler });
+        var extractor = new InstagramExtractor(loader, cache, limit, NullLogger<InstagramExtractor>.Instance);
+        await Assert.ThrowsAsync<HttpRequestException>(() => extractor.DetailAsync(client, "abc", null, default));
+        Assert.True(limit.Paused);
+        Assert.Equal(0, loader.Details);
+    }
+
+    [Fact]
+    public async Task MissingPythonKeepsNativeFeedAvailable()
+    {
+        using var host = new HostBuilder().Build();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Instagram:Instaloader:Python"] = Path.Combine(AppContext.BaseDirectory, "absent-python")
+        }).Build();
+        var limit = new InstagramRateLimit();
+        using var loader = new Instaloader(config, host.Services.GetRequiredService<IHostEnvironment>(),
+            limit, NullLogger<Instaloader>.Instance);
+        using var handler = new Upstream((_, _) => Ok("""
+            {"graphql_media":[{"shortcode_media":{"id":"11","shortcode":"abc","taken_at_timestamp":123,
+              "display_url":"https://a.fbcdn.net/test.jpg"}}]}
+            """));
+        using var client = handler.CreateClient();
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var extractor = new InstagramExtractor(loader, cache, limit, NullLogger<InstagramExtractor>.Instance);
+        var page = await extractor.ReadAsync(client, "group", new Dictionary<string, InstagramPost>(), default);
+        Assert.Equal("abc", Assert.Single(page.Items).Shortcode);
+        Assert.False(limit.Paused);
     }
 
     [Fact]

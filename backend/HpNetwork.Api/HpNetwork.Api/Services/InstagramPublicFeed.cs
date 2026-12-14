@@ -1,16 +1,20 @@
-using System.Security.Cryptography;
-using System.Text;
-using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Caching.Memory;
 using System.Text.RegularExpressions;
 using HpNetwork.Api.Dtos;
 using HpNetwork.Api.Scraping.Scrapers;
 
 namespace HpNetwork.Api.Services;
 
-public sealed record InstagramMedia(string FileName, bool Video, string? AssetId = null, Uri? PendingUrl = null);
-public sealed record InstagramPost(string Id, string Shortcode, int GroupId, string Author,
+public sealed record InstagramMedia(string FileName, bool Video, string? AssetId = null, Uri? PreviewUrl = null);
+public sealed record InstagramAccount(string Username, int GroupId, string Author);
+public sealed partial record InstagramPost(string Id, string Shortcode, int GroupId, string Author,
     string Username, DateTimeOffset Published, string Caption, InstagramMedia[] Media)
 {
+    public string? OwnerUsername { get; init; }
+    public string[]? Coauthors { get; init; }
+    public InstagramAccount[] Profiles { get; init; } = [];
+    public bool EstimatedDate { get; init; }
+
     internal BlogPost ToFeed()
     {
         var split = Caption.IndexOf('\n');
@@ -26,61 +30,38 @@ public sealed record InstagramPost(string Id, string Shortcode, int GroupId, str
             videos[i] = $"{Shortcode}/{i}";
         }
         return new($"https://www.instagram.com/p/{Shortcode}/", title, Author, Published,
-            excerpt, photos.FirstOrDefault(), GroupId, "Instagram", photos, videos);
+            excerpt, photos.FirstOrDefault(), GroupId, "Instagram", photos, videos)
+            { Profiles = Profiles, OwnerUsername = OwnerUsername, Coauthors = Coauthors, EstimatedDate = EstimatedDate };
     }
 }
 
 public sealed class InstagramPublicFeed(ProfileCache profiles, IHttpClientFactory clients,
-    IConfiguration config, InstagramRateLimit limit, ILogger<InstagramPublicFeed> logger) : BackgroundService
+    IConfiguration config, InstagramRateLimit limit, ILogger<InstagramPublicFeed> logger,
+    InstagramExtractor extractor, IMemoryCache cache)
 {
-    private sealed record Account(string Username, int GroupId, string Author);
-    private readonly int concurrency = Math.Clamp(config.GetValue("Instagram:ParallelAccounts", 4), 1, 8);
-    private readonly SemaphoreSlim[] previewLocks = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
-    private readonly SemaphoreSlim previewSlots = new(4, 4);
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> retries = new();
-    private static string DataFolder(IConfiguration config) => Path.GetFullPath(config["Instagram:PublicDirectory"] ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HaroNavi", "instagram-public"));
-    private readonly ImageFileIndex images = new(DataFolder(config), Types);
-    internal string DirectoryPath => images.DirectoryPath;
-    private string Archive => Path.Combine(DirectoryPath, "posts.json");
-    internal sealed record Snapshot(InstagramPost[] Posts, BlogPost[] Items, Dictionary<string, InstagramPost> ByCode,
-        Dictionary<string, InstagramMedia> Pending);
-    internal volatile Snapshot Current = new([], [], [], []);
-    public IReadOnlyList<InstagramPost> Posts => Current.Posts;
-    private readonly ConditionalWeakTable<InstagramPost, BlogPost> projections = new();
-
-    private void Publish(InstagramPost[] values, BlogPost[]? unchangedItems = null)
+    private readonly SemaphoreSlim slots = new(Math.Clamp(config.GetValue("Instagram:ParallelAccounts", 4), 1, 8));
+    private readonly TimeSpan lifetime = TimeSpan.FromMinutes(Math.Clamp(config.GetValue("Instagram:CacheMinutes", 10), 1, 60));
+    private readonly int pageSize = Math.Clamp(config.GetValue("Instagram:Instaloader:RecentPosts", 12), 1, 50);
+    private readonly bool useLoader = config.GetValue("Instagram:Instaloader:Enabled", true);
+    private readonly int pageBudget = Math.Clamp(config.GetValue("Instagram:MaxNewPages", 12), 1, 30);
+    private sealed class Window(InstagramAccount account)
     {
-        var items = unchangedItems ?? new BlogPost[values.Length];
-        var codes = new Dictionary<string, InstagramPost>(values.Length, StringComparer.Ordinal);
-        var pending = new Dictionary<string, InstagramMedia>(StringComparer.Ordinal);
-        for (var i = 0; i < values.Length; i++)
-        {
-            var post = values[i];
-            if (unchangedItems is null)
-                items[i] = projections.GetValue(post, static p => p.ToFeed());
-            codes.TryAdd(post.Shortcode, post);
-            foreach (var media in post.Media)
-                if (media.PendingUrl is not null) pending.TryAdd(media.FileName, media);
-        }
-        Current = new(values, items, codes, pending);
+        internal readonly InstagramAccount Account = account;
+        internal readonly Dictionary<string, InstagramPost> Posts = new();
+        internal DateTimeOffset? Oldest;
+        internal int Offset;
+        internal int NewPages;
+        internal bool Done, Failed;
     }
-    public volatile bool Syncing = true;
-    private volatile bool discovering;
-    internal bool PrioritizeFeed => discovering || Current.Pending.Values.Any(m =>
-        retries.GetValueOrDefault(m.FileName) <= DateTimeOffset.UtcNow);
-    private volatile HashSet<int> failed = [];
-    public bool IsUnavailable(int? group) => group is null ? failed.Count > 0 : failed.Contains(group.Value);
 
     internal bool HasGallery(int groupId, string author)
     {
         var name = AmebloGalleryService.MatchName(author);
-        return name is not null && (Accounts().Any(a => a.GroupId == groupId &&
-            AmebloGalleryService.MatchName(a.Author) == name) ||
-            InstagramGallery.ForProfile(Posts, groupId, name).Any());
+        return name is not null && Accounts().Any(a => a.GroupId == groupId &&
+            AmebloGalleryService.MatchName(a.Author) == name);
     }
 
-    private IEnumerable<Account> Accounts()
+    internal IEnumerable<InstagramAccount> Accounts()
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (id, slug) in GroupProfileScraper.Groups)
@@ -115,216 +96,222 @@ public sealed class InstagramPublicFeed(ProfileCache profiles, IHttpClientFactor
         }
     }
 
-    protected override async Task ExecuteAsync(CancellationToken ct)
+    private static InstagramPost FromItem(InstagramAccount account, InstagramItem item)
     {
-        if (File.Exists(Archive))
+        var media = item.Media.Select(asset =>
         {
+            if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var url) || !InstagramScraper.IsMediaUrl(url) ||
+                !Regex.IsMatch(asset.Id ?? "", @"\A[A-Za-z0-9_-]{1,64}\z"))
+                throw new InvalidDataException("Invalid Instagram asset.");
+            return new InstagramMedia(item.Shortcode + "~" + asset.Id, asset.Video, asset.Id, url);
+        }).ToArray();
+        return new(item.Id, item.Shortcode, account.GroupId, account.Author, account.Username,
+            item.Published, item.Caption, media)
+        {
+            OwnerUsername = item.Owner, Coauthors = item.Coauthors, EstimatedDate = item.EstimatedDate
+        };
+    }
+
+    private async Task<T?> LoadAsync<T>(string key, Func<HttpClient, Task<T?>> read, CancellationToken ct)
+        where T : class =>
+        await cache.GetSharedAsync<T?>("instagram:" + key, ct, async entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(45);
+            await slots.WaitAsync(ct);
             try
             {
-                var saved = await FeedStorage.ReadAsync<InstagramPost>(Archive, ct);
-                if (saved.Any(p => p is null || string.IsNullOrEmpty(p.Id) ||
-                    string.IsNullOrEmpty(p.Shortcode) || p.Caption is null || p.Media is not { Length: > 0 }))
-                    throw new InvalidDataException("Invalid Instagram archive.");
-                Publish(saved);
+                if (limit.Paused)
+                {
+                    entry.AbsoluteExpiration = DateTimeOffset.UtcNow;
+                    return null;
+                }
+                using var client = clients.CreateClient("InstagramPublic");
+                var result = await read(client);
+                if (result is not null) entry.AbsoluteExpirationRelativeToNow = lifetime;
+                return result;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                logger.LogError(ex, "Cannot read Instagram archive. Leaving it untouched.");
-                failed = GroupProfileScraper.Groups.Select(g => g.ArtistId).ToHashSet();
-                Syncing = false;
-                return;
+                logger.LogWarning("Instagram request {Key} failed ({Type})", key, ex.GetType().Name);
+                return null;
             }
-        }
+            finally { slots.Release(); }
+        });
 
-        var history = Posts.DistinctBy(p => p.Id).ToDictionary(p => p.Id);
-        await using var writer = new FeedWriter<InstagramPost>(Archive, logger);
-        var startup = DateTimeOffset.UtcNow;
-        var next = new Dictionary<string, DateTimeOffset>();
-        var errors = new HashSet<string>();
-        var merge = new object();
-        while (!ct.IsCancellationRequested)
+    private async Task RecentAsync(Window w, CancellationToken ct)
+    {
+        var account = w.Account;
+        var recent = await LoadAsync<Recent>("recent:" + account.Username, async client =>
         {
-            var accounts = Accounts().ToArray();
-            var due = accounts.Where(a => next.GetValueOrDefault(a.Username) <= DateTimeOffset.UtcNow).ToArray();
-            if (due.Length > 0 && !limit.Paused)
+            var result = await InstagramScraper.ReadAsync(client, account.Username, ct);
+            return new Recent(result.Items, result.Skipped);
+        }, ct);
+        if (recent is { Items: var items })
+        {
+            foreach (var item in items)
             {
-                discovering = true;
-                var previous = Current.ByCode;
-                using var client = clients.CreateClient("InstagramPublic");
-                var options = new ParallelOptions { MaxDegreeOfParallelism = concurrency, CancellationToken = ct };
-                var started = System.Diagnostics.Stopwatch.GetTimestamp();
-                var updated = 0;
-                var checkedAccounts = 0;
-                var incompleteAccounts = 0;
-                var added = 0;
-                await Parallel.ForEachAsync(due, options, async (account, token) =>
-                {
-                    if (limit.Paused) return;
-                    var discovered = new List<InstagramPost>();
-                    var incomplete = false;
-                    try
-                    {
-                        var (items, skipped) = await InstagramScraper.ReadAsync(client, account.Username, token);
-                        incomplete = skipped != 0;
-                        foreach (var item in items)
-                        {
-                            try
-                            {
-                                previous.TryGetValue(item.Shortcode, out var prior);
-                                if (prior?.Id != item.Id) prior = null;
-                                var media = item.Media.Select((asset, index) =>
-                                    PreparePreview(asset, prior?.Media.ElementAtOrDefault(index))).ToArray();
-                                discovered.Add(new(item.Id, item.Shortcode, account.GroupId, account.Author,
-                                    account.Username, item.Published, item.Caption, media));
-                            }
-                            catch (InvalidDataException ex)
-                            {
-                                incomplete = true;
-                                logger.LogWarning(ex, "Invalid Instagram media for {Code}", item.Shortcode);
-                            }
-                        }
-                    }
-                    catch (Exception ex) when (!token.IsCancellationRequested)
-                    {
-                        incomplete = true;
-                        logger.LogWarning(ex, "Public Instagram feed unavailable for {Username}", account.Username);
-                    }
-
-                    // Only the merge is serialized. Publish each account without waiting for its photos.
-                    lock (merge)
-                    {
-                        checkedAccounts++;
-                        if (incomplete) incompleteAccounts++;
-                        if (incomplete) errors.Add(account.Username);
-                        else errors.Remove(account.Username);
-                        if (!limit.Paused || discovered.Count > 0)
-                            next[account.Username] = DateTimeOffset.UtcNow.AddMinutes(15);
-                        var changed = false;
-                        foreach (var post in discovered)
-                        {
-                            if (history.TryGetValue(post.Id, out var old) && old.Caption == post.Caption &&
-                                old.Username == post.Username && old.Author == post.Author &&
-                                old.GroupId == post.GroupId && old.Media.SequenceEqual(post.Media)) continue;
-                            if (old is null) added++;
-                            history[post.Id] = post;
-                            changed = true;
-                            updated++;
-                        }
-                        if (changed)
-                        {
-                            Publish(history.Values.OrderByDescending(p => p.Published).ToArray());
-                            writer.Schedule(Current.Posts);
-                        }
-                    }
-                });
-                discovering = false;
-                logger.LogInformation("Instagram: {Checked}/{Due} accounts checked, {Incomplete} incomplete, {New} new posts, {Updated} edited in {ElapsedMs:F1} ms, paused: {Paused}",
-                    checkedAccounts, due.Length, incompleteAccounts, added, updated - added,
-                    BackendMetrics.Sync("instagram", started), limit.Paused);
+                try { w.Posts[item.Shortcode] = FromItem(account, item); }
+                catch (InvalidDataException) { w.Failed = true; }
             }
-            failed = accounts.Where(a => errors.Contains(a.Username)).Select(a => a.GroupId).ToHashSet();
-            Syncing = accounts.Length == 0 && Posts.Count == 0 && DateTimeOffset.UtcNow - startup < TimeSpan.FromMinutes(2);
-            // Preview batches are newest first. Re-check account deadlines between batches.
-            var batch = Current.Pending.Values.Where(m => retries.GetValueOrDefault(m.FileName) <= DateTimeOffset.UtcNow)
-                .Take(24).ToArray();
-            if (limit.Paused || batch.Length == 0)
+            // The first three rows may be pinned. The last chronological row bounds this window.
+            if (items.Count > 3 && recent.Skipped == 0 && !w.Failed) w.Oldest = items[^1].Published;
+        }
+        if (!useLoader)
+        {
+            w.Done = true;
+            w.Failed |= recent is null || recent.Skipped > 0;
+        }
+    }
+
+    private sealed record Recent(List<InstagramItem> Items, int Skipped);
+
+    private static DateTimeOffset Created(InstagramExtractor.Listing row) =>
+        DateTimeOffset.FromUnixTimeMilliseconds((long.Parse(row.Id) >> 23) + 1314220021721L);
+
+    private async Task ExtendAsync(Window w, DateTimeOffset? from, DateTimeOffset? until, CancellationToken ct,
+        bool preload = false)
+    {
+        var name = w.Account.Username;
+        var key = $"list:{name}:{w.Offset}";
+        if (!cache.TryGetValue("instagram:" + key, out _)) w.NewPages++;
+        var rows = await LoadAsync<InstagramExtractor.Listing[]>(key,
+            _ => extractor.ListAsync(name, ct, w.Offset), ct);
+        if (rows is null)
+        {
+            w.Failed = w.Done = true;
+            return;
+        }
+        w.Offset += rows.Length;
+        w.Done = rows.Length < pageSize;
+        if (rows.Length == 0) return;
+        if (w.Offset > 3) w.Oldest = Created(rows[^1]);
+        // Skip pages outside the requested interval. Creation can precede publication.
+        foreach (var row in rows.DistinctBy(r => r.Shortcode))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (w.Posts.TryGetValue(row.Shortcode, out var existing))
             {
-                await Task.Delay(TimeSpan.FromSeconds(30), ct);
+                if (row.Id == existing.Id)
+                    w.Posts[row.Shortcode] = existing with
+                    {
+                        OwnerUsername = row.Owner, Coauthors = row.Coauthors ?? existing.Coauthors,
+                        Caption = string.IsNullOrWhiteSpace(row.Caption) ? existing.Caption : row.Caption.Trim()
+                    };
                 continue;
             }
-            await Parallel.ForEachAsync(batch, new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = ct },
-                async (media, token) => { await EnsurePreviewAsync(media, token); });
-            var finished = batch.Where(m => Find(m.FileName) is not null).Select(m => m.FileName).ToHashSet();
-            if (finished.Count == 0) continue;
-            foreach (var post in Posts.Where(p => p.Media.Any(m => m.PendingUrl is not null && finished.Contains(m.FileName))))
-                history[post.Id] = post with { Media = post.Media.Select(m =>
-                    finished.Contains(m.FileName) ? m with { PendingUrl = null } : m).ToArray() };
-            // Download completion changes neither the visible feed nor its ordering.
-            Publish(Posts.Select(p => history[p.Id]).ToArray(), Current.Items);
-            writer.Schedule(Current.Posts);
-        }
-    }
-
-    private static readonly Dictionary<string, string> Types = new()
-    {
-        [".jpg"] = "image/jpeg", [".webp"] = "image/webp", [".png"] = "image/png", [".avif"] = "image/avif"
-    };
-
-    public (string Path, string Type)? Find(string file) => images.Find(file);
-
-    private InstagramMedia PreparePreview(InstagramAsset asset, InstagramMedia? prior)
-    {
-        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var url) || !InstagramScraper.IsMediaUrl(url))
-            throw new InvalidDataException("Unexpected Instagram media URL.");
-
-        if (prior is not null && prior.AssetId == asset.Id && images.Lookup(prior.FileName) is not null)
-        {
-            BackendMetrics.Image("instagram");
-            return prior.Video == asset.Video && prior.PendingUrl is null ? prior : new(prior.FileName, asset.Video, asset.Id);
-        }
-
-        // Signed query parameters rotate even if the underlying asset hasn't changed.
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(asset.Id + ":" + url.AbsolutePath)));
-        // Retain both the preview and its derived full-resolution cache key across URL rotations.
-        if (prior is not null && key == Path.GetFileNameWithoutExtension(prior.FileName) &&
-            images.Lookup(prior.FileName) is not null)
-            return new(prior.FileName, asset.Video, asset.Id);
-        return new(key, asset.Video, asset.Id, CachedImage(key) is null ? url : null);
-    }
-
-    internal async Task EnsurePreviewAsync(InstagramMedia media, CancellationToken ct)
-    {
-        var key = media.FileName;
-        var gate = previewLocks[(key.GetHashCode() & int.MaxValue) % previewLocks.Length];
-        await gate.WaitAsync(ct);
-        try
-        {
-            if (limit.Paused || retries.GetValueOrDefault(key) > DateTimeOffset.UtcNow) return;
-            if (CachedImage(key) is not null) return;
-            await previewSlots.WaitAsync(ct);
-            try
+            if (Created(row) >= until || (from > DateTimeOffset.MinValue.AddDays(1) &&
+                Created(row) < (preload ? from.Value : from.Value.AddDays(-1))))
+                continue;
+            var item = await LoadAsync<InstagramItem>("item:" + row.Shortcode, async client =>
             {
-                if (media.PendingUrl is not { IsAbsoluteUri: true } url || !InstagramScraper.IsMediaUrl(url) ||
-                    !Regex.IsMatch(key, @"\A[A-F0-9]{64}\z")) throw new InvalidDataException();
-                using var client = clients.CreateClient("InstagramPublic");
-                await StoreImageAsync(client, url, key, ct);
-                retries.TryRemove(key, out _);
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                if (!limit.Paused) retries[key] = DateTimeOffset.UtcNow.AddMinutes(15);
-                logger.LogWarning("Instagram preview unavailable for {Id} ({Reason})", media.AssetId, ex.GetType().Name);
-            }
-            finally { previewSlots.Release(); }
+                var result = await extractor.ResolveAsync(client, name, [row], [], w.Posts, ct);
+                return result.Items.FirstOrDefault();
+            }, ct);
+            if (item is null || item.Id != row.Id) { w.Failed = true; continue; }
+            try { w.Posts[row.Shortcode] = FromItem(w.Account, item); }
+            catch (InvalidDataException) { w.Failed = true; }
         }
-        finally { gate.Release(); }
     }
 
-    internal string? CachedImage(string key) => images.Lookup(key)?.Name;
-
-    internal async Task<string> StoreImageAsync(HttpClient client, Uri url, string key, CancellationToken ct)
+    internal async Task<(InstagramPost[] Posts, bool Failed, DateTimeOffset CoveredSince)> PreloadAsync(InstagramAccount account,
+        DateTimeOffset from, bool expand, CancellationToken ct)
     {
-        if (CachedImage(key) is { } cached) return cached;
-
-        using var response = await client.GetAsync(url, ct);
-        response.EnsureSuccessStatusCode();
-        if (response.StatusCode != System.Net.HttpStatusCode.OK)
-            throw new InvalidDataException("Incomplete Instagram image.");
-        var extension = Types.FirstOrDefault(t => t.Value == response.Content.Headers.ContentType?.MediaType).Key;
-        var bytes = await response.Content.ReadAsByteArrayAsync(ct);
-        if (extension is null || bytes.Length == 0) throw new InvalidDataException("Invalid Instagram image.");
-        var folder = Directory.CreateDirectory(Path.Combine(DirectoryPath, "images"));
-        var file = key + extension;
-        var path = Path.Combine(folder.FullName, file);
-        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
+        var window = new Window(account);
+        await RecentAsync(window, ct);
+        // Let the other profiles publish their recent embeds before paging older entries.
+        if (expand || window.Posts.Count == 0)
         {
-            await File.WriteAllBytesAsync(temp, bytes, ct);
-            File.Move(temp, path, true);
-            images.Register(file);
-            BackendMetrics.Image("instagram", bytes.Length);
+            while (!window.Done && (window.Oldest is null || window.Oldest >= from))
+            {
+                if (window.Offset >= pageSize * pageBudget || limit.Paused)
+                {
+                    window.Failed = true;
+                    break;
+                }
+                await ExtendAsync(window, from, null, ct, preload: true);
+            }
         }
-        finally { File.Delete(temp); }
-        return file;
+        // An embed may contain pinned posts or cover less than one day.
+        var covered = window.Done || window.Oldest < from ? from : window.Oldest ?? DateTimeOffset.MaxValue;
+        return (window.Posts.Values.Where(p => p.Published >= from).ToArray(), window.Failed, covered);
+    }
+
+    internal void Remember(InstagramPost[] posts)
+    {
+        foreach (var post in posts)
+            cache.Set("instagram:post:" + post.Shortcode, post, lifetime);
+    }
+
+    internal async Task<(InstagramPost[] Posts, bool Unavailable, bool Syncing)> QueryAsync(
+        int? groupId, string? author, Func<InstagramPost[], DateTimeOffset?> cutoff,
+        CancellationToken ct, DateTimeOffset? from = null, DateTimeOffset? until = null, DateTimeOffset? cursor = null)
+    {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var operation = from.HasValue ? "gallery" : "feed";
+        var catalog = Accounts().ToArray();
+        var key = AmebloGalleryService.MatchName(author);
+        var windows = catalog.Where(a => (groupId is null || a.GroupId == groupId) &&
+            (key is null || AmebloGalleryService.MatchName(a.Author) == key)).Select(a => new Window(a)).ToArray();
+        if (windows.Length == 0)
+        {
+            cutoff([]);
+            BackendMetrics.InstagramQuery(operation, catalog.Length == 0 ? "syncing" : "empty", started);
+            return ([], false, catalog.Length == 0);
+        }
+
+        await Task.WhenAll(windows.Select(w => RecentAsync(w, ct)));
+        while (true)
+        {
+            var posts = InstagramPost.Restore(windows.SelectMany(w => w.Posts.Values), catalog);
+            var floor = cutoff(posts);
+            var more = windows.Where(w => !w.Done &&
+                (w.Oldest is null || (floor.HasValue && w.Oldest >= floor))).ToArray();
+            // A rate limit stops upstream requests, not navigation through cached pages.
+            if (more.Length == 0 || more.Any(w => w.NewPages >= pageBudget || w.Offset > 5000))
+            {
+                Remember(posts);
+                var failed = windows.Count(w => w.Failed);
+                var partial = failed > 0 || more.Length > 0;
+                var status = !partial ? "ok" : limit.Paused ? "paused" : more.Length > 0 ? "budget" : "partial";
+                var elapsed = BackendMetrics.InstagramQuery(operation, status, started);
+                logger.Log(partial ? LogLevel.Warning : LogLevel.Debug,
+                    "Instagram {Operation} {Status}: {Accounts} accounts, {Failed} incomplete, {Posts} posts in {Ms:F1} ms",
+                    operation, status, windows.Length, failed, posts.Length, elapsed);
+                return (posts, partial, false);
+            }
+            // While locating a cursor, keep the rows following it from the very same upstream page.
+            var lower = from ?? (floor == DateTimeOffset.MinValue || floor == cursor ? null : floor);
+            await Task.WhenAll(more.Select(w => ExtendAsync(w, lower, until ?? cursor?.AddSeconds(1), ct)));
+        }
+    }
+
+    internal async Task<InstagramPost?> PostAsync(string code, CancellationToken ct, bool enrich = false)
+    {
+        if (!Regex.IsMatch(code, @"\A[A-Za-z0-9_-]{1,64}\z")) return null;
+        var key = "instagram:post:" + code;
+        var saved = cache.Get<InstagramPost>(key);
+        if (saved != null && (!enrich || !useLoader || (saved.OwnerUsername != null &&
+            saved.Coauthors != null && !saved.EstimatedDate && saved.Caption.Length > 0))) return saved;
+
+        var detail = await extractor.PublicDetailAsync(code, ct);
+        if (detail is null && saved is null && !limit.Paused)
+            detail = await LoadAsync<InstagramScraper.Detail>("direct:" + code,
+                async client => await InstagramScraper.ReadDetailAsync(client, code, ct), ct);
+        if (detail is null) return saved;
+        if (detail.Restricted) return null;
+        var catalog = Accounts().ToArray();
+        if (saved != null) saved = saved.Enrich(detail, catalog);
+        else
+        {
+            // Deep links can outlive the listing cache. Only accept posts linked to our catalog.
+            var account = catalog.FirstOrDefault(a => string.Equals(a.Username, detail.Owner, StringComparison.OrdinalIgnoreCase))
+                ?? catalog.FirstOrDefault(a => detail.Coauthors?.Contains(a.Username, StringComparer.OrdinalIgnoreCase) == true);
+            if (account is null || detail.Published is null || detail.Id is null || detail.Assets is not { Length: > 0 })
+                return null;
+            saved = FromItem(account, new(detail.Id, code, detail.Published.Value, detail.Caption ?? "",
+                detail.Assets, detail.Owner, detail.Coauthors)).Merge(null, catalog);
+        }
+        cache.Set(key, saved, lifetime);
+        return saved;
     }
 }

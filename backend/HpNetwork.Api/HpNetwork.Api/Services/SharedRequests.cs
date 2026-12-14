@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
-using HpNetwork.Api.Scraping.Scrapers;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace HpNetwork.Api.Services;
@@ -47,16 +46,5 @@ internal static class SharedRequests
     {
         if (cache.TryGetValue(key, out T? value)) return Task.FromResult(value);
         return cache.ShareAsync(key, ct, () => cache.GetOrCreateAsync(key, load));
-    }
-
-    internal static async Task<InstagramScraper.Detail> InstagramDetailAsync(
-        this IMemoryCache cache, HttpClient client, string code, CancellationToken ct)
-    {
-        var detail = await cache.GetSharedAsync("instagram:detail:" + code, ct, entry =>
-        {
-            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10);
-            return InstagramScraper.ReadDetailAsync(client, code, ct);
-        });
-        return detail ?? throw new InvalidDataException("Missing Instagram detail.");
     }
 }

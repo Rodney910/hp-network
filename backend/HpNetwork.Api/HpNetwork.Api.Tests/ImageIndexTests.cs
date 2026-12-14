@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using HpNetwork.Api.Services;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -59,31 +60,22 @@ public sealed class ImageIndexTests : IDisposable
     }
 
     [Fact]
-    public async Task InstagramIndexesOldFilesAndReusesNewDownloadsByHash()
+    public async Task InstagramSharesTemporaryMediaWithoutWritingFiles()
     {
         var config = Config();
-        using var client = new Photos();
-        var directory = root.CreateSubdirectory("images");
-        var key = new string('A', 64);
-        foreach (var ext in new[] { ".jpg", ".png", ".svg", ".jpg.tmp" })
-            File.WriteAllBytes(Path.Combine(directory.FullName, key + ext), [1]);
-        using var feed = new InstagramPublicFeed(new ProfileCache(config, NullLogger<ProfileCache>.Instance),
-            client, config, new InstagramRateLimit(), NullLogger<InstagramPublicFeed>.Instance);
-        Assert.Equal("image/jpeg", feed.Find(key)!.Value.Type);
-        Assert.Equal("image/png", feed.Find(key + ".png")!.Value.Type);
-        Assert.Null(feed.Find(key + ".svg"));
-        Assert.Null(feed.Find(key + ".jpg.tmp"));
-        Assert.Null(feed.Find("../" + key + ".jpg"));
-        File.Delete(feed.Find(key)!.Value.Path);
-        Assert.Equal(key + ".png", feed.CachedImage(key));
-        File.Delete(feed.Find(key)!.Value.Path);
-        Assert.Null(feed.CachedImage(key));
-        using var http = client.CreateClient("InstagramPublic");
-        var url = new Uri("https://a.fbcdn.net/preview.webp");
-        for (var i = 0; i < 2; i++)
-            Assert.Equal(key + ".webp", await feed.StoreImageAsync(http, url, key, default));
-        Assert.Equal("image/webp", feed.Find(key)!.Value.Type);
-        Assert.Equal(1, client.Calls);
+        using var cache = new InstagramMediaCache(config, new InstagramRateLimit(), NullLogger<InstagramMediaCache>.Instance);
+        var calls = 0;
+        Task<InstagramFile?> Read() => cache.GetAsync("preview:abc~1", default, async () =>
+        {
+            Interlocked.Increment(ref calls);
+            await Task.Yield();
+            return new InstagramFile([1, 2, 3], "image/webp", ".webp");
+        });
+        var results = await Task.WhenAll(Read(), Read());
+        Assert.Same(results[0], results[1]);
+        Assert.Same(results[0], await Read());
+        Assert.Equal(1, calls);
+        Assert.Empty(root.EnumerateFileSystemInfos());
     }
 
     [Fact]

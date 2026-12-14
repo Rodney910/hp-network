@@ -9,8 +9,10 @@ internal static class InstagramGallery
     internal static IEnumerable<InstagramPost> ForProfile(IEnumerable<InstagramPost> posts, int groupId, string? author)
     {
         var name = AmebloGalleryService.MatchName(author);
-        return posts.Where(p => p.GroupId == groupId &&
-            (name is null || AmebloGalleryService.MatchName(p.Author) == name));
+        return posts.Where(p => (p.GroupId == groupId &&
+            (name is null || AmebloGalleryService.MatchName(p.Author) == name)) ||
+            p.Profiles.Any(a => a.GroupId == groupId &&
+                (name is null || AmebloGalleryService.MatchName(a.Author) == name)));
     }
 
     internal static Page Read(IEnumerable<InstagramPost> posts, int groupId, string? author,

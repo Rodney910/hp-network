@@ -15,8 +15,14 @@ public sealed class InstagramRateLimit
 
     public void Pause(DateTimeOffset deadline)
     {
+        bool started;
         lock (gate)
-            if (deadline > until) until = deadline;
+        {
+            if (deadline <= until) return;
+            started = until <= DateTimeOffset.UtcNow;
+            until = deadline;
+        }
+        if (started) BackendMetrics.InstagramPause();
     }
 }
 

@@ -2,11 +2,13 @@ using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using HtmlAgilityPack;
 
 namespace HpNetwork.Api.Scraping.Scrapers;
 
 internal sealed record InstagramItem(string Id, string Shortcode, DateTimeOffset Published,
-    string Caption, InstagramAsset[] Media);
+    string Caption, InstagramAsset[] Media, string? Owner = null,
+    string[]? Coauthors = null, bool EstimatedDate = false);
 internal sealed record InstagramAsset(string Id, string Url, bool Video);
 
 internal static class InstagramScraper
@@ -52,7 +54,21 @@ internal static class InstagramScraper
         if (assets.Count == 0) assets.Add(Asset(post));
         return new(id, code,
             DateTimeOffset.FromUnixTimeSeconds(post.GetProperty("taken_at_timestamp").GetInt64()),
-            caption, assets.ToArray());
+            caption, assets.ToArray(), Owner(post), Collaborators(post));
+    }
+
+    private static string? Owner(JsonElement post) =>
+        post.TryGetProperty("owner", out var owner) && owner.ValueKind == JsonValueKind.Object &&
+        owner.TryGetProperty("username", out var name) ? name.GetString() : null;
+
+    private static string[]? Collaborators(JsonElement post)
+    {
+        if (!post.TryGetProperty("coauthor_producers", out var users) && !post.TryGetProperty("coauthors", out users))
+            return null;
+        if (users.ValueKind != JsonValueKind.Array) return null;
+        return users.EnumerateArray().Select(u => u.ValueKind == JsonValueKind.String
+            ? u.GetString() : u.GetProperty("username").GetString()).OfType<string>()
+            .Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     private static InstagramAsset Asset(JsonElement node) => new(
@@ -61,20 +77,79 @@ internal static class InstagramScraper
 
     internal sealed record Photo(string Id, Uri? Largest);
 
-    internal sealed record Detail(Photo?[] Photos, Uri?[] Videos);
+    internal sealed record Detail(Photo?[] Photos, Uri?[] Videos, InstagramAsset[]? Assets = null,
+        DateTimeOffset? Published = null, bool Restricted = false, string? Owner = null,
+        string[]? Coauthors = null, string? Caption = null, string? Id = null)
+    {
+        internal bool Complete => Assets is { Length: > 0 } && Assets.Select((asset, i) =>
+            asset.Video ? Videos[i] is not null : Photos[i]?.Largest is not null).All(ok => ok);
+    }
 
-    internal static async Task<Detail> ReadDetailAsync(HttpClient client, string code, CancellationToken ct)
+    internal static async Task<Detail> ReadDetailAsync(HttpClient client, string code, CancellationToken ct,
+        string? singlePhotoId = null)
     {
         if (!Regex.IsMatch(code, @"\A[A-Za-z0-9_-]{1,64}\z")) throw new InvalidDataException();
         var html = await client.GetStringAsync($"https://www.instagram.com/p/{code}/embed/", ct);
+        if (singlePhotoId is not null && !html.Contains("shortcode_media", StringComparison.Ordinal))
+            return ReadEmbeddedImage(html, code, singlePhotoId);
         using var data = ReadMedia(html, "shortcode_media");
-        var post = data.RootElement;
-        if (post.GetProperty("shortcode").GetString() != code || Blocked(post)) return new([], []);
+        return ParseDetail(data.RootElement, code);
+    }
+
+    internal static Detail ParseDetail(JsonElement post, string code)
+    {
+        if (post.GetProperty("shortcode").GetString() != code || Blocked(post))
+            return new([], [], Restricted: true);
         JsonElement[] nodes = post.TryGetProperty("edge_sidecar_to_children", out var children) &&
             children.ValueKind == JsonValueKind.Object
             ? children.GetProperty("edges").EnumerateArray().Select(edge => edge.GetProperty("node")).ToArray()
             : [post];
-        return new(nodes.Select(ReadPhoto).ToArray(), nodes.Select(ReadVideo).ToArray());
+        var restricted = nodes.Any(Blocked);
+        var assets = !restricted && nodes.All(n => n.TryGetProperty("id", out var id) &&
+            !string.IsNullOrEmpty(id.GetString()) && n.TryGetProperty("display_url", out var preview) &&
+            Uri.TryCreate(preview.GetString(), UriKind.Absolute, out var url) && IsMediaUrl(url))
+            ? nodes.Select(Asset).ToArray() : null;
+        DateTimeOffset? published = post.TryGetProperty("taken_at_timestamp", out var timestamp) &&
+            timestamp.ValueKind == JsonValueKind.Number && timestamp.TryGetInt64(out var seconds)
+            ? DateTimeOffset.FromUnixTimeSeconds(seconds) : null;
+        var caption = post.TryGetProperty("caption", out var text) && text.ValueKind == JsonValueKind.String
+            ? text.GetString() : null;
+        if (caption is null && post.TryGetProperty("edge_media_to_caption", out var captions) &&
+            captions.ValueKind == JsonValueKind.Object && captions.TryGetProperty("edges", out var edges) &&
+            edges.ValueKind == JsonValueKind.Array && edges.GetArrayLength() > 0)
+            caption = edges[0].GetProperty("node").GetProperty("text").GetString();
+        return new(nodes.Select(ReadPhoto).ToArray(), nodes.Select(ReadVideo).ToArray(), assets, published, restricted,
+            Owner(post), Collaborators(post), caption,
+            post.TryGetProperty("id", out var postId) ? postId.GetString() : null);
+    }
+
+    // Plain image embeds have no shortcode_media. Never use a carousel cover as a full post.
+    private static Detail ReadEmbeddedImage(string html, string code, string id)
+    {
+        var doc = new HtmlDocument();
+        doc.LoadHtml(html);
+        var image = doc.DocumentNode.SelectSingleNode("//a[@class='EmbeddedMedia']/img[@class='EmbeddedMediaImage']");
+        if (image is null || !Uri.TryCreate(image.ParentNode.GetAttributeValue("href", ""), UriKind.Absolute, out var link)
+            || link.Host is not ("www.instagram.com" or "instagram.com") || link.AbsolutePath.TrimEnd('/') != "/p/" + code)
+            throw new InvalidDataException("Missing embedded Instagram image.");
+
+        var choices = new List<(Uri Url, int Width)>();
+        void Add(string value, int width)
+        {
+            if (Uri.TryCreate(System.Net.WebUtility.HtmlDecode(value), UriKind.Absolute, out var url) && IsMediaUrl(url))
+                choices.Add((url, width));
+        }
+        Add(image.GetAttributeValue("src", ""), 0);
+        foreach (var candidate in image.GetAttributeValue("srcset", "").Split(','))
+        {
+            var parts = candidate.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 2 && parts[1].EndsWith('w') && int.TryParse(parts[1].AsSpan(0, parts[1].Length - 1),
+                out var width) && width > 0) Add(parts[0], width);
+        }
+        if (choices.Count == 0) throw new InvalidDataException("No valid Instagram image URL.");
+        var preview = choices.MinBy(c => Math.Abs(c.Width - 640)).Url;
+        return new([new Photo(id, choices.MaxBy(c => c.Width).Url)], [null],
+            [new InstagramAsset(id, preview.AbsoluteUri, false)]);
     }
 
     private static Photo? ReadPhoto(JsonElement node)

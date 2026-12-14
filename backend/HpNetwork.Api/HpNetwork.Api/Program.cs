@@ -41,18 +41,10 @@ builder.Services.AddRateLimiter(options =>
         });
     });
 });
-builder.Services.AddSingleton<InstagramFeedService>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<InstagramFeedService>());
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
-builder.Services.AddCors(options =>
-{
-    options.AddPolicy("DevCors", policy =>
-        policy.AllowAnyOrigin()
-              .AllowAnyHeader()
-              .AllowAnyMethod());
-});
+builder.Services.AddFrontendCors(builder.Configuration, builder.Environment.IsDevelopment());
 
 builder.Services.AddHttpClient("ProfileImages", client =>
 {
@@ -64,24 +56,8 @@ builder.Services.AddSingleton<ProfileCache>();
 builder.Services.AddSingleton<ProfileImages>();
 builder.Services.AddScoped<ProfileCatalog>();
 builder.Services.AddHostedService<ProfileSyncService>();
-builder.Services.AddSingleton<InstagramRateLimit>();
-builder.Services.AddTransient<InstagramRateHandler>();
-builder.Services.AddHttpClient("InstagramPublic", client =>
-{
-    client.Timeout = TimeSpan.FromSeconds(25);
-    client.MaxResponseContentBufferSize = 20 * 1024 * 1024;
-    client.DefaultRequestHeaders.UserAgent.ParseAdd("HaroNavi/1.0");
-}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
-{
-    AllowAutoRedirect = false,
-    UseCookies = false,
-    AutomaticDecompression = System.Net.DecompressionMethods.All
-}).AddHttpMessageHandler<InstagramRateHandler>();
-builder.Services.AddSingleton<InstagramPublicFeed>();
-builder.Services.AddSingleton<InstagramVideos>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<InstagramPublicFeed>());
-builder.Services.AddSingleton<InstagramPhotos>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<InstagramPhotos>());
+builder.Services.AddInstagram();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<InstagramRecentFeed>());
 
 builder.Services.AddScoped<NewsService>();
 builder.Services.AddScoped<ScheduleService>();
@@ -99,20 +75,11 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
-if (!app.Environment.IsDevelopment())
-    app.UseStaticFiles();
-
 app.UseRouting();
 app.UseApiTransport();
-if (app.Environment.IsDevelopment())
-    app.UseCors("DevCors");
+app.UseCors();
 
 app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
-if (!app.Environment.IsDevelopment())
-{
-    app.MapFallback("/api/{**path}", () => Results.NotFound());
-    app.MapFallbackToFile("index.html");
-}
 app.Run();

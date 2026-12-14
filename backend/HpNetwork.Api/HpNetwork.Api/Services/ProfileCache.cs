@@ -11,6 +11,7 @@ public sealed class ProfileCache(IConfiguration config, ILogger<ProfileCache> lo
     private sealed record Snapshot<T>(DateTimeOffset Updated, T Value);
     private readonly ConcurrentDictionary<string, object> snapshots = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> locks = new();
+    internal volatile bool Discovering;
 
     public string DirectoryPath { get; } = Path.GetFullPath(config["Profiles:Directory"] ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HaroNavi", "profiles"));

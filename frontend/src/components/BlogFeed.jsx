@@ -1,9 +1,9 @@
 import ExternalLink from "./ExternalLink";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, BookOpen, UserRound } from "lucide-react";
 import SocialIcon from "./SocialIcon";
 import { Link } from "react-router-dom";
-import { getFeed, getGroupMembers } from "../services/api";
+import { getFeed, getGroupMembers, getGroupProfiles } from "../services/api";
 import { groups } from "../config/groups.config";
 import FeedFilters from "./FeedFilters";
 import FeedPhotos from "./FeedPhotos";
@@ -19,15 +19,21 @@ function normalizeName(name) {
 
 const instagramEntry = /^https:\/\/www\.instagram\.com\/(?:p|reel)\/([\w-]+)\/?$/;
 
-function Post({ post, membersByGroup, onOpenPost, viewerOpen }) {
-  const [failedPortrait, setFailedPortrait] = useState(null);
+function Post({ post, membersByGroup, profiles, onOpenPost, viewerOpen, firstRef }) {
+  const [failedPortraits, setFailedPortraits] = useState([]);
   const group = groups.find(g => g.artistId === post.groupId);
   const author = normalizeName(post.author);
   const members = group && (membersByGroup[group.id] ?? getGroupMembers.peek(group.id)?.members);
   const member = author && members?.find((member) =>
     normalizeName(member.nameJa) === author || normalizeName(member.nameEn) === author,
   );
-  const portrait = member?.photoUrl;
+  const profile = group && profiles.find(p => p.slug === group.id);
+  const isGroup = group && !member && (!author ||
+    [profile?.name, group.name, group.desc, ...group.aliases].some(name => normalizeName(name) === author));
+  const groupPhoto = profile?.photos?.[0]?.url;
+  const portrait = isGroup
+    ? (groupPhoto && !failedPortraits.includes(groupPhoto) ? groupPhoto : group.img)
+    : member?.photoUrl;
   const profilePath = member?.slug ? `/profiles/${group.id}/members/${encodeURIComponent(member.slug)}` : null;
   const authorName = member?.nameJa || post.author || group?.name || "Ameblo";
   const romaji = member?.nameEn?.trim();
@@ -35,8 +41,8 @@ function Post({ post, membersByGroup, onOpenPost, viewerOpen }) {
   const entry = source === "Ameblo" ? post.url.match(amebloEntry) : null;
   const shortcode = source === "Instagram" && post.photoUrls?.length ? post.url.match(instagramEntry)?.[1] : undefined;
   const canOpen = Boolean(entry || shortcode);
-  const avatar = portrait && portrait !== failedPortrait
-    ? <img src={portrait} alt="" loading="lazy" onError={() => setFailedPortrait(portrait)} />
+  const avatar = portrait && !failedPortraits.includes(portrait)
+    ? <img src={portrait} alt="" loading="lazy" onError={() => setFailedPortraits(previous => [...previous, portrait])} />
     : <UserRound size={22} aria-hidden="true" />;
 
   function openPost(index, trigger) {
@@ -44,7 +50,7 @@ function Post({ post, membersByGroup, onOpenPost, viewerOpen }) {
     onOpenPost(trigger, { ...post, source, blog, entryId, shortcode, index, originalUrl: post.photoUrls?.[index] });
   }
 
-  return <article className="post glass">
+  return <article ref={firstRef} className="post glass">
     <header className="byline">
       {profilePath
         ? <Link className="source-icon" to={profilePath} aria-label={`Ver perfil de ${authorName}`}>{avatar}</Link>
@@ -89,17 +95,28 @@ function Post({ post, membersByGroup, onOpenPost, viewerOpen }) {
 }
 
 const maxSyncRetries = 4;
+const maxInstagramRetries = 30;
 
 function FeedPosts({ filters, onOpenPost, viewerOpen }) {
   const loadMarker = useRef(null);
+  const firstPost = useRef(null);
+  const [pending, setPending] = useState(null);
   const [cursor, setCursor] = useState(null);
-  const [posts, setPosts] = useState(() => getFeed.peek(filters)?.items ?? []);
+  const [posts, setPosts] = useState(() => filters.source ? (getFeed.peek(filters)?.items ?? []) : []);
   const [next, setNext] = useState(null);
   const [status, setStatus] = useState("loading");
   const [attempt, setAttempt] = useState(0);
   const syncRetries = useRef(0);
   const [partial, setPartial] = useState(false);
   const [membersByGroup, setMembersByGroup] = useState({});
+  const [profiles, setProfiles] = useState(() => getGroupProfiles.peek()?.groups ?? []);
+  useEffect(() => {
+    const controller = new AbortController();
+    getGroupProfiles(controller.signal).then(data => {
+      if (!controller.signal.aborted) setProfiles(data.groups);
+    }).catch(() => { /* Keep the local group photos. */ });
+    return () => controller.abort();
+  }, []);
   const memberGroups = useMemo(() => {
     const groupIds = new Set(posts.filter((post) => post.author).map((post) => post.groupId));
     return groups.filter(({ artistId }) => groupIds.has(artistId)).map(({ id }) => id).join(",");
@@ -117,22 +134,61 @@ function FeedPosts({ filters, onOpenPost, viewerOpen }) {
     return () => controller.abort();
   }, [memberGroups]);
 
+  function showFirstPage(page) {
+    setPending(null);
+    setPosts(page.items);
+    setNext(page.next);
+  }
+
+  function applyPending(page) {
+    syncRetries.current = 0;
+    setCursor(null);
+    showFirstPage(page);
+  }
+
+  const receivePage = useEffectEvent(page => {
+    if (cursor) {
+      setPosts(previous => {
+        const seen = new Set(previous.map(post => post.url));
+        return [...previous, ...page.items.filter(post => !seen.has(post.url))];
+      });
+      setNext(page.next);
+      return;
+    }
+    if ((page.syncing || page.unavailable) && !page.items.length && posts.length) return;
+    const reordered = posts.some((post, i) => page.items[i]?.url !== post.url);
+    if (filters.source !== "Ameblo" && reordered && (viewerOpen || firstPost.current?.getBoundingClientRect().top < 0)) {
+      setPending(page);
+      // Continue below the last visible item, not below the replacement page.
+      if (!page.instagramRefreshing && page.next) setNext(posts.at(-1)?.url);
+      return;
+    }
+    showFirstPage(page);
+  });
+
+  useEffect(() => {
+    if (!pending || viewerOpen || !firstPost.current) return;
+    function updateAtTop() {
+      if (firstPost.current?.getBoundingClientRect().top >= 0) applyPending(pending);
+    }
+    updateAtTop();
+    window.addEventListener("scroll", updateAtTop, { passive: true });
+    return () => window.removeEventListener("scroll", updateAtTop);
+  }, [pending, viewerOpen]);
+
   useEffect(() => {
     const controller = new AbortController();
     let retry;
     getFeed({ ...filters, after: cursor }, controller.signal).then(page => {
       if (controller.signal.aborted) return;
-      setPosts(previous => {
-        if (cursor) return [...previous, ...page.items];
-        return (page.syncing || page.unavailable) && !page.items.length ? previous : page.items;
-      });
-      setNext(page.next);
-      const waiting = !cursor && page.syncing && syncRetries.current < maxSyncRetries;
+      receivePage(page);
+      const limit = page.instagramRefreshing ? maxInstagramRetries : maxSyncRetries;
+      const waiting = !cursor && page.syncing && syncRetries.current < limit;
       if (waiting) {
         retry = window.setTimeout(() => {
           syncRetries.current += 1;
           setAttempt(n => n + 1);
-        }, 15000);
+        }, page.instagramRefreshing ? (syncRetries.current < 5 ? 2000 : 5000) : 15000);
       }
       setPartial(!waiting && (page.unavailable || page.syncing) && page.items.length > 0);
       if (page.items.length) setStatus("ready");
@@ -145,7 +201,7 @@ function FeedPosts({ filters, onOpenPost, viewerOpen }) {
 
   useEffect(() => {
     const marker = loadMarker.current;
-    if (status !== "ready" || !next || next === cursor || !marker) return;
+    if (status !== "ready" || !next || next === cursor || !marker || viewerOpen) return;
 
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return;
@@ -156,10 +212,16 @@ function FeedPosts({ filters, onOpenPost, viewerOpen }) {
 
     observer.observe(marker);
     return () => observer.disconnect();
-  }, [cursor, next, status]);
+  }, [cursor, next, status, viewerOpen]);
 
   return <>
-    {posts.map(post => <Post viewerOpen={viewerOpen} key={post.url} post={post} membersByGroup={membersByGroup} onOpenPost={onOpenPost} />)}
+    {posts.map((post, i) => <Post firstRef={i === 0 ? firstPost : null} viewerOpen={viewerOpen} key={post.url} post={post} profiles={profiles} membersByGroup={membersByGroup} onOpenPost={onOpenPost} />)}
+    {pending && <div className="feed-status glass" role="status">
+      <button onClick={() => {
+        firstPost.current?.scrollIntoView({ block: "start" });
+        applyPending(pending);
+      }}>Ver publicaciones actualizadas</button>
+    </div>}
     {status === "loading" && (cursor || !posts.length) && <LoadingIndicator label="Cargando publicaciones…" compact={posts.length > 0} />}
     {status === "syncing" && <LoadingIndicator label="Sincronizando publicaciones…" compact={posts.length > 0} />}
     {(status === "error" || (status === "ready" && partial)) && <div className="feed-status glass" role="status">
